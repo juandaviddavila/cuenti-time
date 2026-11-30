@@ -8,7 +8,11 @@ import {
   resolveTimeZone,
   todayDateKey,
   zonedDateRange,
+  zonedDayRange,
+  dateKeyInZone,
 } from "@/lib/timezone";
+import { unclosedEntry } from "@/lib/attendance/pairing";
+import { ACTIVE_MARKS } from "@/lib/attendance/mark-queries";
 import { recordedAtByBranch, referenceTimeZone } from "@/lib/branch-day-filter";
 import type { UserRole } from "@/types/user";
 import type { TenantSession } from "@/lib/tenant";
@@ -341,6 +345,7 @@ const getAttendanceRecords: ToolHandler = {
     const toDay = toDateKey(input.to);
     const where = {
       companyId: ctx.companyId,
+      ...ACTIVE_MARKS,
       // El período se resuelve en la zona de cada sucursal.
       OR: recordedAtByBranch(
         await loadBranchZones(ctx.companyId, branchId),
@@ -466,7 +471,7 @@ const findEmployee: ToolHandler = {
 const getPresentNow: ToolHandler = {
   name: "get_present_now",
   description:
-    "Lista quiénes están presentes: empleados cuya última marcación del día es CHECK_IN. Permite filtrar por fecha y sucursal.",
+    "Lista quiénes están presentes: empleados con una entrada todavía abierta (incluye turnos que empezaron el día anterior, hasta 16 horas). Permite filtrar por fecha y sucursal.",
   inputSchema: toolJsonSchema(getPresentNowSchema),
   execute: async (args, ctx) => {
     const input = parseArgs<GetPresentNowInput>(getPresentNowSchema, args);
@@ -476,41 +481,79 @@ const getPresentNow: ToolHandler = {
     const now = new Date();
     const branchId = input.branchId ? stringToBigint(input.branchId) : undefined;
     const branchZones = await loadBranchZones(ctx.companyId, branchId);
-    const records = await prisma.attendanceRecord.findMany({
-      where: {
-        companyId: ctx.companyId,
-        // Sin fecha, "hoy" es el de cada sucursal.
-        OR: recordedAtByBranch(branchZones, (zone) => {
-          const day = requestedDay ?? todayDateKey(zone, now);
-          return zonedDateRange(day, day, zone);
-        }),
-        ...(branchId ? { branchId } : {}),
-      },
-      select: {
-        employeeId: true,
-        type: true,
-        recordedAt: true,
-        employee: {
+    // Corte de cada sucursal: ahora, o el final del día pedido si ya pasó.
+    const cutoffs = new Map(
+      branchZones.map((branch) => {
+        const zone = resolveTimeZone(branch.timezone);
+        const today = todayDateKey(zone, now);
+        const day = requestedDay ?? today;
+        const dayEnd = zonedDayRange(day, zone).end;
+        return [
+          branch.id,
+          { zone, day, isPast: day < today, asOf: dayEnd < now ? dayEnd : now, future: day > today },
+        ] as const;
+      })
+    );
+    const asOfTimes = Array.from(cutoffs.values()).map((c) => c.asOf.getTime());
+    // Sin filtro de sucursal: la salida pudo marcarse en otra sede. Se cargan
+    // días anteriores para emparejar turnos que cruzan medianoche.
+    const records = asOfTimes.length
+      ? await prisma.attendanceRecord.findMany({
+          where: {
+            companyId: ctx.companyId,
+            ...ACTIVE_MARKS,
+            recordedAt: {
+              gte: new Date(Math.min(...asOfTimes) - 48 * 3_600_000),
+              lte: new Date(Math.max(...asOfTimes)),
+            },
+          },
           select: {
             id: true,
-            fullName: true,
-            documentNumber: true,
-            status: true,
-            position: { select: { id: true, name: true } },
+            employeeId: true,
+            branchId: true,
+            type: true,
+            recordedAt: true,
+            validationStatus: true,
+            manualBy: true,
+            employee: {
+              select: {
+                id: true,
+                fullName: true,
+                documentNumber: true,
+                status: true,
+                position: { select: { id: true, name: true } },
+              },
+            },
+            branch: { select: { id: true, name: true, code: true, timezone: true } },
           },
-        },
-        branch: { select: { id: true, name: true, code: true, timezone: true } },
-      },
-      orderBy: { recordedAt: "asc" },
-    });
+          orderBy: { recordedAt: "asc" },
+        })
+      : [];
 
-    const lastRecordByEmployee = new Map<bigint, (typeof records)[number]>();
-    for (const record of records) {
-      lastRecordByEmployee.set(record.employeeId, record);
+    const allMarks = records.map((record) => ({ ...record, id: record.id.toString() }));
+    type Mark = (typeof allMarks)[number];
+    const marksByEmployee = new Map<bigint, Mark[]>();
+    for (const mark of allMarks) {
+      const list = marksByEmployee.get(mark.employeeId);
+      if (list) list.push(mark);
+      else marksByEmployee.set(mark.employeeId, [mark]);
     }
-    const present = Array.from(lastRecordByEmployee.values())
-      .filter((record) => record.type === "CHECK_IN")
-      .sort((a, b) => a.employee.fullName.localeCompare(b.employee.fullName));
+
+    const present: Mark[] = [];
+    for (const marks of Array.from(marksByEmployee.values())) {
+      for (const [id, cutoff] of Array.from(cutoffs.entries())) {
+        if (cutoff.future) continue;
+        const unclosed = unclosedEntry(marks, cutoff.asOf);
+        if (!unclosed || unclosed.mark.branchId !== id) continue;
+        // Un día pasado también incluye entradas de ese día que nunca cerraron.
+        const sameDay = dateKeyInZone(unclosed.mark.recordedAt, cutoff.zone) === cutoff.day;
+        if (!unclosed.expired || (cutoff.isPast && sameDay)) {
+          present.push(unclosed.mark);
+          break;
+        }
+      }
+    }
+    present.sort((a, b) => a.employee.fullName.localeCompare(b.employee.fullName));
 
     return {
       content: [

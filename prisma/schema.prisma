@@ -296,6 +296,11 @@ model AttendanceRecord {
   notes            String?
   isManual         Boolean          @default(false)
   manualBy         String?
+  /// Annulled marks stop computing but are never deleted.
+  annulledAt       DateTime?
+  annulledBy       String?
+  annulmentReason  String?
+  corrections      AttendanceCorrection[]
   createdAt        DateTime         @default(now())
   updatedAt        DateTime         @updatedAt
   branch           Branch           @relation(fields: [branchId], references: [id])
@@ -307,6 +312,28 @@ model AttendanceRecord {
   @@index([employeeId])
   @@index([recordedAt])
   @@index([type])
+}
+
+/// History of manual corrections: author, date, reason and previous value.
+model AttendanceCorrection {
+  id                       BigInt            @id @default(autoincrement())
+  companyId                BigInt
+  attendanceId             BigInt
+  /// ADD | EDIT | ANNUL
+  action                   String
+  authorId                 String
+  authorName               String
+  reason                   String
+  previousType             AttendanceType?
+  previousRecordedAt       DateTime?
+  previousValidationStatus ValidationResult?
+  previousNotes            String?
+  newRecordedAt            DateTime?
+  createdAt                DateTime          @default(now())
+  attendance               AttendanceRecord  @relation(fields: [attendanceId], references: [id], onDelete: Restrict)
+
+  @@index([companyId])
+  @@index([attendanceId])
 }
 
 model FaceValidationLog {

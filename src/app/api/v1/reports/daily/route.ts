@@ -4,6 +4,7 @@ import {
   requireApiToken,
 } from "@/lib/api-token-auth";
 import { prisma } from "@/lib/prisma";
+import { ACTIVE_MARKS } from "@/lib/attendance/mark-queries";
 import {
   DEFAULT_TIMEZONE,
   parseDateParam,
@@ -39,6 +40,7 @@ export async function GET(request: NextRequest) {
     }),
     prisma.attendanceRecord.findMany({
       where: { companyId: stringToBigint(auth.companyId),
+        ...ACTIVE_MARKS,
         // Sin `date`, "hoy" se resuelve en la zona de cada sucursal.
         OR: recordedAtByBranch(branches, (zone) => {
           const day = requestedDay ?? todayDateKey(zone, now);

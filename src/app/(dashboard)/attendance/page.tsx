@@ -5,12 +5,14 @@ import { AttendanceClient } from "./attendance-client";
 import { resolveTimeZone, todayDateKey, zonedDateRange } from "@/lib/timezone";
 import { recordedAtByBranch } from "@/lib/branch-day-filter";
 import { serializeRecords } from "@/lib/bigint";
+import { ACTIVE_MARKS } from "@/lib/attendance/mark-queries";
 
 export default async function AttendancePage() {
   const session = await getServerSession();
   if (!session) redirect("/login");
 
   const companyFilter = getCompanyFilter(session);
+  const markFilter = { ...companyFilter, ...ACTIVE_MARKS };
   const now = new Date();
   const branchZones = await prisma.branch.findMany({
     where: companyFilter,
@@ -25,7 +27,7 @@ export default async function AttendancePage() {
     await Promise.all([
       prisma.attendanceRecord.findMany({
         take: 50,
-        where: companyFilter,
+        where: markFilter,
         orderBy: { recordedAt: "desc" },
         include: {
           employee: { select: { fullName: true, photo: true, position: { select: { name: true } } } },
@@ -34,28 +36,28 @@ export default async function AttendancePage() {
       }),
       prisma.attendanceRecord.count({
         where: {
-          ...companyFilter,
+          ...markFilter,
           type: "CHECK_IN",
           OR: todayRecords,
         },
       }),
       prisma.attendanceRecord.count({
         where: {
-          ...companyFilter,
+          ...markFilter,
           type: "CHECK_OUT",
           OR: todayRecords,
         },
       }),
       prisma.attendanceRecord.count({
         where: {
-          ...companyFilter,
+          ...markFilter,
           validationStatus: "SUCCESS",
           OR: todayRecords,
         },
       }),
       prisma.attendanceRecord.count({
         where: {
-          ...companyFilter,
+          ...markFilter,
           validationStatus: {
             in: [
               "FAILED",

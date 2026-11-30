@@ -113,6 +113,7 @@ export function AttendanceClient({ records: initialRecords, stats, userRole }: P
   const [editDatetime, setEditDatetime] = useState("");
   const [editNotes, setEditNotes] = useState("");
   const [deleteTarget, setDeleteTarget] = useState<AttendanceRow | null>(null);
+  const [reason, setReason] = useState("");
   const [saving, setSaving] = useState(false);
 
   const canManage =
@@ -145,11 +146,16 @@ export function AttendanceClient({ records: initialRecords, stats, userRole }: P
       toDateTimeLocalInZone(new Date(row.recordedAt), row.timeZone)
     );
     setEditNotes(row.notes ?? "");
+    setReason("");
   }
 
   async function saveEdit() {
     if (!editTarget || !editDatetime) {
       toast.error("Indica fecha y hora");
+      return;
+    }
+    if (reason.trim().length < 3) {
+      toast.error("Escribe el motivo de la corrección");
       return;
     }
     setSaving(true);
@@ -164,6 +170,7 @@ export function AttendanceClient({ records: initialRecords, stats, userRole }: P
         body: JSON.stringify({
           recordedAt,
           notes: editNotes.trim() || null,
+          reason,
         }),
       });
       if (!res.ok) {
@@ -192,17 +199,23 @@ export function AttendanceClient({ records: initialRecords, stats, userRole }: P
 
   async function confirmDelete() {
     if (!deleteTarget) return;
+    if (reason.trim().length < 3) {
+      toast.error("Escribe el motivo de la anulación");
+      return;
+    }
     setSaving(true);
     try {
       const res = await fetch(`/api/attendance/${deleteTarget.id}`, {
         method: "DELETE",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ reason }),
       });
       if (!res.ok) {
         const e = (await res.json().catch(() => ({}))) as { error?: string };
-        throw new Error(e.error ?? "No se pudo eliminar");
+        throw new Error(e.error ?? "No se pudo anular");
       }
       setRecords((prev) => prev.filter((r) => r.id !== deleteTarget.id));
-      toast.success("Asistencia eliminada");
+      toast.success("Marca anulada");
       setDeleteTarget(null);
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Error inesperado");
@@ -221,8 +234,11 @@ export function AttendanceClient({ records: initialRecords, stats, userRole }: P
         <Button
           variant="ghost"
           size="icon"
-          onClick={() => setDeleteTarget(row)}
-          title="Eliminar"
+          onClick={() => {
+            setReason("");
+            setDeleteTarget(row);
+          }}
+          title="Anular"
         >
           <Trash2 className="w-4 h-4 text-destructive" />
         </Button>
@@ -519,12 +535,22 @@ export function AttendanceClient({ records: initialRecords, stats, userRole }: P
                 />
               </div>
               <div className="space-y-2">
-                <Label htmlFor="attendance-notes">Motivo / nota (opcional)</Label>
+                <Label htmlFor="attendance-reason">Motivo de la corrección (obligatorio)</Label>
+                <Textarea
+                  id="attendance-reason"
+                  value={reason}
+                  onChange={(e) => setReason(e.target.value)}
+                  placeholder="Ej. Corrección por error de marcación"
+                  maxLength={500}
+                  rows={2}
+                />
+              </div>
+              <div className="space-y-2">
+                <Label htmlFor="attendance-notes">Nota (opcional)</Label>
                 <Textarea
                   id="attendance-notes"
                   value={editNotes}
                   onChange={(e) => setEditNotes(e.target.value)}
-                  placeholder="Ej. Corrección por error de marcación"
                   rows={3}
                 />
               </div>
@@ -544,13 +570,23 @@ export function AttendanceClient({ records: initialRecords, stats, userRole }: P
       <AlertDialog open={!!deleteTarget} onOpenChange={(open) => !open && setDeleteTarget(null)}>
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>¿Eliminar esta marcación?</AlertDialogTitle>
+            <AlertDialogTitle>¿Anular esta marcación?</AlertDialogTitle>
             <AlertDialogDescription>
               {deleteTarget
-                ? `Se eliminará la ${deleteTarget.type === "CHECK_IN" ? "entrada" : "salida"} de ${deleteTarget.employeeName} (${formatDateTime(deleteTarget.recordedAt, deleteTarget.timeZone)}). Esta acción no se puede deshacer.`
+                ? `La ${deleteTarget.type === "CHECK_IN" ? "entrada" : "salida"} de ${deleteTarget.employeeName} (${formatDateTime(deleteTarget.recordedAt, deleteTarget.timeZone)}) dejará de sumar. Se conserva con autor, fecha, motivo y valor original.`
                 : ""}
             </AlertDialogDescription>
           </AlertDialogHeader>
+          <div className="space-y-2">
+            <Label htmlFor="annul-reason">Motivo (obligatorio)</Label>
+            <Textarea
+              id="annul-reason"
+              value={reason}
+              onChange={(e) => setReason(e.target.value)}
+              maxLength={500}
+              rows={2}
+            />
+          </div>
           <AlertDialogFooter>
             <AlertDialogCancel disabled={saving}>Cancelar</AlertDialogCancel>
             <AlertDialogAction
@@ -561,7 +597,7 @@ export function AttendanceClient({ records: initialRecords, stats, userRole }: P
               disabled={saving}
               className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
             >
-              {saving ? "Eliminando..." : "Eliminar"}
+              {saving ? "Anulando..." : "Anular"}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

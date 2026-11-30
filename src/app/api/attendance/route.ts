@@ -1,14 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
-import { differenceInMinutes } from "date-fns";
 import {
   DEFAULT_TIMEZONE,
   parseDateParam,
-  resolveTimeZone,
-  todayDateKey,
   zonedDateRange,
-  zonedDayRange,
 } from "@/lib/timezone";
+import { checkCapture } from "@/lib/attendance/capture-rules";
+import { ACTIVE_MARKS, loadMarksAround } from "@/lib/attendance/mark-queries";
 import { recordedAtByBranch } from "@/lib/branch-day-filter";
 import { prisma } from "@/lib/prisma";
 import { requireSession, userBypassesGeofence } from "@/lib/server-auth";
@@ -99,7 +97,6 @@ export async function POST(request: NextRequest) {
       latitude: true,
       longitude: true,
       radiusMeters: true,
-      timezone: true,
     },
   });
 
@@ -150,39 +147,30 @@ export async function POST(request: NextRequest) {
 
   try {
     const result = await prisma.$transaction(async (tx) => {
-      const today = new Date();
-      // "Hoy" es el día de la sucursal donde se marca.
-      const timeZone = resolveTimeZone(branch.timezone);
-      const { start: todayStart, end: todayEnd } = zonedDayRange(
-        todayDateKey(timeZone, today),
-        timeZone
+      const now = new Date();
+      const marks = await loadMarksAround(
+        tx,
+        { companyId: employee.companyId, employeeId },
+        now
       );
-
-      const lastRecord = await tx.attendanceRecord.findFirst({
-        where: { employeeId, recordedAt: { gte: todayStart, lte: todayEnd } },
-        orderBy: { recordedAt: "desc" },
-        select: { id: true, type: true, recordedAt: true },
+      const rejection = checkCapture({
+        marks,
+        candidate: { type, recordedAt: now },
+        windowMinutes,
+        now,
       });
-
-      const minutesSinceLastRecord = lastRecord ? differenceInMinutes(today, lastRecord.recordedAt) : Infinity;
-      const insideWindow = minutesSinceLastRecord < windowMinutes;
-
-      // Anti-double-tap window logic
-      if (lastRecord?.type === type) {
-        if (insideWindow) {
-          throw new DuplicateRecordError(
-            type === "CHECK_IN"
-              ? `Ya existe una entrada reciente de ${employee.fullName}. Debe esperar ${windowMinutes} minutos para marcar otra entrada.`
-              : `Ya existe una salida reciente de ${employee.fullName}. Debe esperar ${windowMinutes} minutos para marcar otra salida.`
-          );
-        }
-        // Outside window: same type can flip to a new session (next-day behaviour)
-      }
-
-      // Cannot checkout without a prior check-in today
-      if (type === "CHECK_OUT" && (!lastRecord || (lastRecord.type === "CHECK_OUT" && insideWindow))) {
+      if (rejection?.code === "DUPLICATE") {
         throw new DuplicateRecordError(
-          `El empleado ${employee.fullName} no tiene una entrada registrada hoy. Primero debe registrar una entrada.`
+          type === "CHECK_IN"
+            ? `Ya existe una entrada reciente de ${employee.fullName}. Debe esperar ${windowMinutes} minutos para marcar otra entrada.`
+            : `Ya existe una salida reciente de ${employee.fullName}. Debe esperar ${windowMinutes} minutos para marcar otra salida.`
+        );
+      }
+      if (rejection) {
+        throw new DuplicateRecordError(
+          rejection.code === "CONFLICT"
+            ? rejection.reason
+            : `El empleado ${employee.fullName} no tiene una entrada abierta en las últimas 16 horas. Primero debe registrar una entrada.`
         );
       }
 
@@ -289,6 +277,7 @@ export async function GET(request: NextRequest) {
   const [records, total] = await prisma.$transaction([
     prisma.attendanceRecord.findMany({
       where: {
+        ...ACTIVE_MARKS,
         ...(companyId ? { companyId } : {}),
         ...(employeeId ? { employeeId: employeeIdBigInt } : {}),
         ...(branchId ? { branchId: branchIdBigInt } : {}),
@@ -304,6 +293,7 @@ export async function GET(request: NextRequest) {
     }),
     prisma.attendanceRecord.count({
       where: {
+        ...ACTIVE_MARKS,
         ...(companyId ? { companyId } : {}),
         ...(employeeId ? { employeeId: employeeIdBigInt } : {}),
         ...(branchId ? { branchId: branchIdBigInt } : {}),

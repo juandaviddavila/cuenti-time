@@ -1,4 +1,5 @@
 import { prisma } from "@/lib/prisma";
+import { ACTIVE_MARKS } from "@/lib/attendance/mark-queries";
 import { getCompanyFilter, type TenantSession } from "@/lib/tenant";
 import { bigintToString, stringToBigint } from "@/lib/bigint";
 import {
@@ -21,6 +22,8 @@ import {
   resolveTimeZone,
   zonedDayRange,
 } from "@/lib/timezone";
+
+const PAIRING_PADDING_MS = 2 * 86_400_000;
 
 export interface HrDateRange {
   from: string;
@@ -144,10 +147,22 @@ export async function loadHrEvaluations(
       : prisma.attendanceRecord.findMany({
           where: {
             employeeId: { in: employeeIds },
-            recordedAt: { gte: start, lte: end },
+            ...ACTIVE_MARKS,
+            // Padded so that sessions crossing the edges can be paired.
+            recordedAt: {
+              gte: new Date(start.getTime() - PAIRING_PADDING_MS),
+              lte: new Date(end.getTime() + PAIRING_PADDING_MS),
+            },
           },
           orderBy: { recordedAt: "asc" },
-          select: { employeeId: true, type: true, recordedAt: true },
+          select: {
+            id: true,
+            employeeId: true,
+            type: true,
+            recordedAt: true,
+            validationStatus: true,
+            manualBy: true,
+          },
         }),
     employeeIds.length === 0
       ? Promise.resolve([])
@@ -268,9 +283,12 @@ export async function loadHrEvaluations(
     },
     assignments: shiftAssignments,
     records: records.map((r) => ({
+      id: bigintToString(r.id),
       employeeId: bigintToString(r.employeeId),
       type: r.type,
       recordedAt: r.recordedAt,
+      validationStatus: r.validationStatus,
+      manualBy: r.manualBy,
     })),
     novelties,
     toleranceByCompany,

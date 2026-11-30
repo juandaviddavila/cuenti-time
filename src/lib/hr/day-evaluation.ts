@@ -1,3 +1,4 @@
+import { groupWorkdays, pairSessions, type PairingMark } from "@/lib/attendance/pairing";
 import {
   getShiftEndTime,
   getShiftStartTime,
@@ -54,10 +55,9 @@ export interface NoveltyInput {
   incidentType: IncidentTypeFlags;
 }
 
-export interface AttendanceMark {
+export interface AttendanceMark extends PairingMark {
   employeeId: string;
   type: "CHECK_IN" | "CHECK_OUT" | string;
-  recordedAt: Date;
 }
 
 export interface EmployeeDayContext {
@@ -179,21 +179,53 @@ function resolveNoveltiesForDay(
   };
 }
 
-function buildRecordsByDay(
+/** First entry and closing exit of one workday. */
+export interface DayMarks {
+  checkIn: AttendanceMark | null;
+  checkOut: AttendanceMark | null;
+}
+
+/**
+ * Day marks of ONE employee from the shared pairing. A session that crosses
+ * midnight belongs to the day it starts.
+ */
+function buildDayMarks(
   records: AttendanceMark[],
   timeZone: string
-): Map<string, AttendanceMark[]> {
-  const map = new Map<string, AttendanceMark[]>();
-  for (const r of records) {
-    const key = `${r.employeeId}:${dateKeyInZone(r.recordedAt, timeZone)}`;
-    const list = map.get(key);
-    if (list) {
-      list.push(r);
-    } else {
-      map.set(key, [r]);
+): Map<string, DayMarks> {
+  const dayOf = (mark: AttendanceMark) => dateKeyInZone(mark.recordedAt, timeZone);
+  const { sessions, issues } = pairSessions(records, new Date());
+
+  const entries = new Map<string, { entry: AttendanceMark; exit: AttendanceMark | null }[]>();
+  const add = (day: string, entry: AttendanceMark, exit: AttendanceMark | null) => {
+    const list = entries.get(day);
+    if (list) list.push({ entry, exit });
+    else entries.set(day, [{ entry, exit }]);
+  };
+  for (const workday of groupWorkdays(sessions)) {
+    const day = dayOf(workday[0].checkIn);
+    for (const session of workday) add(day, session.checkIn, session.checkOut);
+  }
+  const loneExits = new Map<string, AttendanceMark>();
+  for (const { kind, marks } of issues) {
+    if (kind === "MISSING_IN") loneExits.set(dayOf(marks[0]), marks[0]);
+    else if (kind === "MISSING_OUT" || kind === "IN_PROGRESS" || kind === "IMPOSSIBLE") {
+      add(dayOf(marks[0]), marks[0], null);
     }
   }
-  return map;
+
+  const days = new Map<string, DayMarks>();
+  for (const [day, list] of Array.from(entries.entries())) {
+    const ordered = [...list].sort(
+      (a, b) => a.entry.recordedAt.getTime() - b.entry.recordedAt.getTime()
+    );
+    // The day stays open when its latest entry has no exit.
+    days.set(day, { checkIn: ordered[0].entry, checkOut: ordered[ordered.length - 1].exit });
+  }
+  for (const [day, mark] of Array.from(loneExits.entries())) {
+    if (!days.has(day)) days.set(day, { checkIn: null, checkOut: mark });
+  }
+  return days;
 }
 
 export function evaluateEmployeeDay(params: {
@@ -202,7 +234,8 @@ export function evaluateEmployeeDay(params: {
   day: string;
   assignments: EmployeeShiftAssignment[];
   records?: AttendanceMark[];
-  recordsByDay?: Map<string, AttendanceMark[]>;
+  /** Precomputed from the employee's records. */
+  dayMarks?: Map<string, DayMarks>;
   novelties: NoveltyInput[];
   toleranceMinutes: number;
   earlyLeaveToleranceMinutes?: number;
@@ -212,7 +245,6 @@ export function evaluateEmployeeDay(params: {
     day,
     assignments,
     records,
-    recordsByDay,
     novelties,
     toleranceMinutes,
     earlyLeaveToleranceMinutes = 0,
@@ -245,17 +277,14 @@ export function evaluateEmployeeDay(params: {
   if (resolved?.overrideEnd) scheduledEnd = resolved.overrideEnd;
 
   const isWorkDay = Boolean(scheduledStart);
-  const dayRecords = recordsByDay
-    ? (recordsByDay.get(`${employee.id}:${day}`) ?? [])
-    : records?.filter(
-        (r) =>
-          r.employeeId === employee.id &&
-          dateKeyInZone(r.recordedAt, timeZone) === day
-      ) ?? [];
-  const checkInRec = dayRecords.find((r) => r.type === "CHECK_IN");
-  const checkOutRec = [...dayRecords]
-    .reverse()
-    .find((r) => r.type === "CHECK_OUT");
+  const dayMarks =
+    params.dayMarks ??
+    buildDayMarks(
+      records?.filter((r) => r.employeeId === employee.id) ?? [],
+      timeZone
+    );
+  const checkInRec = dayMarks.get(day)?.checkIn ?? null;
+  const checkOutRec = dayMarks.get(day)?.checkOut ?? null;
 
   const checkIn = checkInRec
     ? formatTimeInZone(checkInRec.recordedAt, timeZone)
@@ -283,7 +312,8 @@ export function evaluateEmployeeDay(params: {
         checkInRec.recordedAt,
         scheduledStart,
         toleranceMinutes,
-        timeZone
+        timeZone,
+        day
       );
     }
     outcome = "SIN_SALIDA";
@@ -293,7 +323,8 @@ export function evaluateEmployeeDay(params: {
         checkInRec.recordedAt,
         scheduledStart,
         toleranceMinutes,
-        timeZone
+        timeZone,
+        day
       );
     }
     if (scheduledEnd) {
@@ -301,7 +332,8 @@ export function evaluateEmployeeDay(params: {
         checkOutRec.recordedAt,
         scheduledEnd,
         earlyLeaveToleranceMinutes,
-        timeZone
+        timeZone,
+        { workDate: day, scheduledStart }
       );
     }
 
@@ -387,7 +419,7 @@ export function evaluatePeriod(params: {
     else recordsByEmployee.set(record.employeeId, [record]);
   }
   for (const employee of employees) {
-    const recordsByDay = buildRecordsByDay(
+    const dayMarks = buildDayMarks(
       recordsByEmployee.get(employee.id) ?? [],
       resolveTimeZone(employee.timeZone)
     );
@@ -402,7 +434,7 @@ export function evaluatePeriod(params: {
           employee,
           day,
           assignments,
-          recordsByDay,
+          dayMarks,
           novelties,
           toleranceMinutes: tolerance,
           earlyLeaveToleranceMinutes: earlyTolerance,

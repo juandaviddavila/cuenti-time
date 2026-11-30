@@ -8,8 +8,8 @@ Branch `feat/weekly-hours-report` (stacked on `fix/branch-timezone`). Delivery: 
 - S4. Owner approved the HR recommendations: extras and uncovered schedule shown separately, never netted; hours only, no money; not a legal or pay record yet; unmarked lunch not deducted by default (per-company opt-in later, labelled as assumed break); platform keeps legal holidays and companies add their own; no overtime approval in v1; night shifts allowed, 16 h maximum session, 24 h shifts out; supervisors see their own staff, including other sites, read-only; lawyer per country before overtime is final.
 
 ## Tasks
-- T1 (S3 points 1-7): phase 0, overnight capture and session pairing. Delegated (context backstop). Pending.
-- T2 (S3 points 8-22): phases 1 and 1b, weekly worked hours and mark correction. Delegated (same writer, depends on T1). Pending.
+- T1 (S3 points 1-7): phase 0, overnight capture and session pairing. Delegated (context backstop). Implemented; verification pending.
+- T2 (S3 points 8-22): phases 1 and 1b, weekly worked hours and mark correction. Delegated (same writer, depends on T1). Implemented; verification pending.
 - T3: phases 2-5. Not started; each accepted by HR before the next.
 
 ## Log

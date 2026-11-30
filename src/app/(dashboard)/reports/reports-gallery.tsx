@@ -1,8 +1,18 @@
 "use client";
 
 import Link from "next/link";
+import { Timer } from "lucide-react";
 import { PageHeader } from "@/components/shared/page-header";
 import { REPORT_CATALOG } from "@/lib/hr/report-catalog";
+
+const WEEKLY_HOURS_CARD = {
+  slug: "weekly-hours",
+  href: "/reports/weekly-hours",
+  title: "Horas de la semana",
+  question: "¿Cuántas horas trabajó cada persona?",
+  description: "Horas trabajadas por día, marcas pendientes y corrección con motivo.",
+  icon: Timer,
+};
 
 export function ReportsGallery() {
   return (
@@ -12,7 +22,7 @@ export function ReportsGallery() {
         description="Responde en segundos: ausencias, tardanzas y salidas anticipadas cruzando turnos, tolerancia y novedades."
       />
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
-        {REPORT_CATALOG.map((item) => {
+        {[WEEKLY_HOURS_CARD, ...REPORT_CATALOG].map((item) => {
           const Icon = item.icon;
           return (
             <Link

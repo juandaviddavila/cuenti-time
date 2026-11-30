@@ -180,10 +180,16 @@ paths:
           in: query
           schema: { type: string }
       responses:
-        "200": { description: Registros de asistencia }
+        "200": { description: "Registros de asistencia vigentes (las marcas anuladas no se incluyen). Cada registro agrega annulledAt, annulledBy y annulmentReason (null)." }
     post:
       summary: Registrar entrada o salida
-      description: Requiere scope `write`. Valida anti-doble marcación y que empleado/sucursal sean de la empresa del token.
+      description: >-
+        Requiere scope `write`. Valida que empleado/sucursal sean de la empresa del token.
+        La marca se compara con la anterior y la posterior (también con `recordedAt` retroactivo y a través de medianoche).
+        Anti-doble marcación: no admite el mismo tipo dentro de la ventana de la sucursal.
+        CHECK_OUT requiere una entrada abierta en las 16 horas anteriores, aunque sea del día anterior.
+        Un `recordedAt` más de 5 minutos en el futuro se rechaza. Una marca retroactiva que se solape
+        con marcas posteriores se rechaza.
       tags: [Asistencia]
       requestBody:
         required: true
@@ -201,7 +207,7 @@ paths:
         "201": { description: Registro creado }
         "403": { description: Falta scope write }
         "404": { description: Empleado o sucursal de otra empresa / inexistente }
-        "422": { description: Regla de negocio (doble marcación, inactivo, etc.) }
+        "422": { description: "Regla de negocio (doble marcación, salida sin entrada abierta, hora futura, solape, inactivo)" }
   /branches:
     get:
       summary: Listar sucursales

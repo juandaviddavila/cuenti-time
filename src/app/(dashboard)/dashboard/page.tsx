@@ -1,5 +1,7 @@
 import { redirect } from "next/navigation";
 import { prisma } from "@/lib/prisma";
+import { ACTIVE_MARKS } from "@/lib/attendance/mark-queries";
+import { openEntry } from "@/lib/attendance/pairing";
 import { getServerSession, getCompanyFilter } from "@/lib/server-auth";
 import { getPostLoginPath } from "@/lib/post-login-path";
 import { DashboardClient } from "./dashboard-client";
@@ -42,6 +44,7 @@ export default async function DashboardPage() {
     return zonedDateRange(day, day, zone);
   };
   const todayRecords = recordedAtByBranch(branchZones, dayRange(0));
+  const markFilter = { ...companyFilter, ...ACTIVE_MARKS };
   const todayClauses = branchDayClauses(branchZones, dayRange(0));
   const todayLogs = [
     ...todayClauses.map(({ branchId, range }) => ({
@@ -75,14 +78,14 @@ export default async function DashboardPage() {
 
     prisma.attendanceRecord.count({
       where: {
-        ...companyFilter,
+        ...markFilter,
         type: "CHECK_IN",
         OR: todayRecords,
       },
     }),
     prisma.attendanceRecord.count({
       where: {
-        ...companyFilter,
+        ...markFilter,
         type: "CHECK_OUT",
         OR: todayRecords,
       },
@@ -96,7 +99,7 @@ export default async function DashboardPage() {
     }),
     prisma.attendanceRecord.findMany({
       take: 8,
-      where: companyFilter,
+      where: markFilter,
       orderBy: { recordedAt: "desc" },
       include: {
         employee: { select: { fullName: true, photo: true, position: { select: { name: true } } } },
@@ -116,7 +119,7 @@ export default async function DashboardPage() {
       return prisma.attendanceRecord
         .count({
           where: {
-            ...companyFilter,
+            ...markFilter,
             type: "CHECK_IN",
             OR: recordedAtByBranch(branchZones, dayRange(daysAgo)),
           },
@@ -128,23 +131,28 @@ export default async function DashboardPage() {
     })
   );
 
-  // ── Present today — correct: last record per employee today must be CHECK_IN ─
-  const todayCheckIns = await prisma.attendanceRecord.findMany({
+  // ── Present now: employees with an entry still open (shared pairing) ───────
+  const recentMarks = await prisma.attendanceRecord.findMany({
     where: {
-      ...companyFilter,
-      OR: todayRecords,
+      ...markFilter,
+      recordedAt: { gte: new Date(now.getTime() - 48 * 3_600_000) },
     },
-    select: { employeeId: true, type: true, recordedAt: true },
-    orderBy: { recordedAt: "asc" },
+    select: {
+      employeeId: true,
+      type: true,
+      recordedAt: true,
+      validationStatus: true,
+      manualBy: true,
+    },
   });
-
-  // Build a map of employeeId → last record type
-  const lastTypeByEmployee = new Map<string, string>();
-  for (const record of todayCheckIns) {
-    lastTypeByEmployee.set(record.employeeId.toString(), record.type);
+  const marksByEmployee = new Map<bigint, typeof recentMarks>();
+  for (const record of recentMarks) {
+    const list = marksByEmployee.get(record.employeeId);
+    if (list) list.push(record);
+    else marksByEmployee.set(record.employeeId, [record]);
   }
-  const presentToday = Array.from(lastTypeByEmployee.values()).filter(
-    (t) => t === "CHECK_IN"
+  const presentToday = Array.from(marksByEmployee.values()).filter((marks) =>
+    openEntry(marks, now)
   ).length;
 
   // ── Tardanzas / ausencias reales (mismo motor RR.HH. que /reports) ─────────

@@ -208,11 +208,10 @@ describe("shared views and rules", () => {
     assert.equal(referenceTimeZone([]), BOGOTA);
   });
 
-  it("decides the attendance mark by the branch day", () => {
-    const now = new Date("2026-05-12T01:00:00Z"); // 20:00 on 05-11 in Bogota
+  it("decides the attendance mark by elapsed time, not by the calendar day", () => {
+    const now = new Date("2026-05-12T01:00:00Z"); // another day in Tokyo, same in Bogota
     const last = { type: "CHECK_IN" as const, recordedAt: "2026-05-11T13:00:00Z" };
-    assert.deepEqual(decideAttendanceMarkType(last, 10, BOGOTA, now), { type: "CHECK_OUT" });
-    assert.deepEqual(decideAttendanceMarkType(last, 10, "Asia/Tokyo", now), { type: "CHECK_IN" });
+    assert.deepEqual(decideAttendanceMarkType([last], 10, now), { type: "CHECK_OUT" });
   });
 
   it("formats UI values in an explicit zone and keeps the default behaviour", () => {

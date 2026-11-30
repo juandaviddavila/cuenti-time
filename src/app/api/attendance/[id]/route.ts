@@ -3,28 +3,20 @@ import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { requireSession } from "@/lib/server-auth";
 import { createAuditLog } from "@/lib/audit";
-import { stringToBigint } from "@/lib/bigint";
+import { serializeRecord } from "@/lib/bigint";
+import { annulMark, editMark } from "@/lib/attendance/corrections";
 
 type RouteParams = { params: { id: string } };
-
-const CAN_MANAGE = new Set(["SAAS_SUPER_ADMIN", "COMPANY_ADMIN", "BRANCH_SUPERVISOR"]);
 
 const updateAttendanceSchema = z.object({
   recordedAt: z.string().datetime(),
   notes: z.string().max(500).optional().nullable(),
+  reason: z.string({ error: "El motivo es obligatorio" }),
 });
 
-async function getRecordIfAllowed(
-  id: bigint,
-  session: Awaited<ReturnType<typeof requireSession>>
-) {
-  const record = await prisma.attendanceRecord.findUnique({ where: { id } });
-  if (!record) return null;
-  if (session.role !== "SAAS_SUPER_ADMIN" && record.companyId.toString() !== session.companyId) {
-    return null;
-  }
-  return record;
-}
+const annulAttendanceSchema = z.object({
+  reason: z.string({ error: "El motivo es obligatorio" }),
+});
 
 export async function PUT(request: NextRequest, { params }: RouteParams) {
   let session;
@@ -34,74 +26,64 @@ export async function PUT(request: NextRequest, { params }: RouteParams) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
-  if (!CAN_MANAGE.has(session.role)) {
-    return NextResponse.json({ error: "Forbidden" }, { status: 403 });
-  }
-
-  let body: unknown;
-  try {
-    body = await request.json();
-  } catch {
-    return NextResponse.json({ error: "Cuerpo inválido" }, { status: 400 });
-  }
-
-  const parsed = updateAttendanceSchema.safeParse(body);
+  const parsed = updateAttendanceSchema.safeParse(await request.json().catch(() => null));
   if (!parsed.success) {
     return NextResponse.json(
-      { error: "Datos inválidos", details: parsed.error.flatten().fieldErrors },
+      { error: "Datos inválidos: el motivo es obligatorio", details: parsed.error.flatten().fieldErrors },
       { status: 400 }
     );
   }
 
-  const existing = await getRecordIfAllowed(stringToBigint(params.id), session);
-  if (!existing) {
-    return NextResponse.json({ error: "Asistencia no encontrada" }, { status: 404 });
-  }
-
   try {
-    const updated = await prisma.attendanceRecord.update({
-      where: { id: stringToBigint(params.id) },
-      data: {
-        recordedAt: new Date(parsed.data.recordedAt),
-        notes: parsed.data.notes === undefined ? existing.notes : parsed.data.notes,
-        isManual: true,
-        manualBy: session.userId.toString(),
-      },
-      include: {
-        employee: { select: { fullName: true, photo: true, position: { select: { name: true } } } },
-        branch: { select: { name: true } },
-      },
+    const result = await editMark(prisma, session, params.id, {
+      recordedAt: new Date(parsed.data.recordedAt),
+      notes: parsed.data.notes,
+      reason: parsed.data.reason,
     });
+    if (!result.ok) {
+      return NextResponse.json({ error: result.error }, { status: result.status });
+    }
+    const { record, previous } = result;
 
     await createAuditLog({
       request,
       session,
       action: "UPDATE",
       entity: "ATTENDANCE",
-      entityId: updated.id,
-      companyId: existing.companyId,
+      entityId: record.id,
+      companyId: record.companyId,
       oldValues: {
-        recordedAt: existing.recordedAt,
-        type: existing.type,
-        isManual: existing.isManual,
-        notes: existing.notes,
+        recordedAt: previous?.recordedAt,
+        type: previous?.type,
+        isManual: previous?.isManual,
+        notes: previous?.notes,
       },
       newValues: {
-        recordedAt: updated.recordedAt,
-        type: updated.type,
-        isManual: updated.isManual,
-        notes: updated.notes,
-        manualBy: updated.manualBy,
+        recordedAt: record.recordedAt,
+        type: record.type,
+        isManual: record.isManual,
+        notes: record.notes,
+        manualBy: record.manualBy,
+        reason: parsed.data.reason,
       },
     });
 
-    return NextResponse.json(updated);
+    const updated = await prisma.attendanceRecord.findFirst({
+      where: { id: record.id, companyId: record.companyId },
+      include: {
+        employee: { select: { fullName: true, photo: true, position: { select: { name: true } } } },
+        branch: { select: { name: true } },
+      },
+    });
+
+    return NextResponse.json(serializeRecord(updated));
   } catch (err) {
     console.error("PUT /api/attendance/[id] error:", err);
     return NextResponse.json({ error: "Error interno del servidor" }, { status: 500 });
   }
 }
 
+/** Annuls the mark: it stops computing but is never deleted. */
 export async function DELETE(request: NextRequest, { params }: RouteParams) {
   let session;
   try {
@@ -110,31 +92,32 @@ export async function DELETE(request: NextRequest, { params }: RouteParams) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
-  if (!CAN_MANAGE.has(session.role)) {
-    return NextResponse.json({ error: "Forbidden" }, { status: 403 });
-  }
-
-  const existing = await getRecordIfAllowed(stringToBigint(params.id), session);
-  if (!existing) {
-    return NextResponse.json({ error: "Asistencia no encontrada" }, { status: 404 });
+  const parsed = annulAttendanceSchema.safeParse(await request.json().catch(() => null));
+  if (!parsed.success) {
+    return NextResponse.json({ error: "El motivo es obligatorio" }, { status: 400 });
   }
 
   try {
-    await prisma.attendanceRecord.delete({ where: { id: stringToBigint(params.id) } });
+    const result = await annulMark(prisma, session, params.id, parsed.data.reason);
+    if (!result.ok) {
+      return NextResponse.json({ error: result.error }, { status: result.status });
+    }
+    const { record, previous } = result;
 
     await createAuditLog({
       request,
       session,
-      action: "DELETE",
+      action: "ANNUL",
       entity: "ATTENDANCE",
-      entityId: existing.id,
-      companyId: existing.companyId,
+      entityId: record.id,
+      companyId: record.companyId,
       oldValues: {
-        employeeId: existing.employeeId,
-        branchId: existing.branchId,
-        type: existing.type,
-        recordedAt: existing.recordedAt,
+        employeeId: previous?.employeeId,
+        branchId: previous?.branchId,
+        type: previous?.type,
+        recordedAt: previous?.recordedAt,
       },
+      newValues: { annulledAt: record.annulledAt, reason: record.annulmentReason },
     });
 
     return NextResponse.json({ ok: true });

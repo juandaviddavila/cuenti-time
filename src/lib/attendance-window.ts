@@ -1,4 +1,4 @@
-import { dateKeyInZone } from "@/lib/timezone";
+import { openEntry, isComputableMark } from "@/lib/attendance/pairing";
 import { type AttendanceRecord, type AttendanceType } from "@/types/attendance";
 
 export interface AttendanceWindowDecision {
@@ -12,11 +12,10 @@ export interface AttendanceWindowError {
 
 export type AttendanceWindowResult = AttendanceWindowDecision | AttendanceWindowError;
 
-function isToday(recordedAt: string, timeZone: string, now: Date): boolean {
-  return (
-    dateKeyInZone(new Date(recordedAt), timeZone) === dateKeyInZone(now, timeZone)
-  );
-}
+export type RecentAttendanceRecord = Pick<AttendanceRecord, "id" | "type" | "recordedAt"> & {
+  validationStatus?: string | null;
+  manualBy?: string | null;
+};
 
 function formatWaitMessage(kind: "Entrada" | "Salida", remainingMinutes: number): string {
   if (remainingMinutes >= 1) {
@@ -27,50 +26,43 @@ function formatWaitMessage(kind: "Entrada" | "Salida", remainingMinutes: number)
   return `${kind} reciente, espere ${seconds} segundos`;
 }
 
+/**
+ * Proposes the next mark from the recent ones: a check-out while an entry is
+ * open (also from the previous day, up to 16 h), otherwise a check-in.
+ */
 export function decideAttendanceMarkType(
-  lastRecord: Pick<AttendanceRecord, "type" | "recordedAt"> | null,
+  records: readonly (Omit<RecentAttendanceRecord, "id"> & { id?: string })[],
   windowMinutes: number,
-  /** Zone of the branch where the mark is being made. */
-  timeZone: string,
   now: Date = new Date()
 ): AttendanceWindowResult {
-  if (!lastRecord || !isToday(lastRecord.recordedAt, timeZone, now)) {
-    return { type: "CHECK_IN" };
-  }
+  const marks = records
+    .map((r) => ({ ...r, recordedAt: new Date(r.recordedAt) }))
+    .filter(isComputableMark)
+    .sort((a, b) => a.recordedAt.getTime() - b.recordedAt.getTime());
+  const last = marks[marks.length - 1];
+  if (!last) return { type: "CHECK_IN" };
 
-  const minutesSince =
-    (now.getTime() - new Date(lastRecord.recordedAt).getTime()) / 60000;
-
-  if (lastRecord.type === "CHECK_IN") {
-    if (minutesSince < windowMinutes) {
-      const remaining = windowMinutes - minutesSince;
-      return {
-        error: formatWaitMessage("Entrada", remaining),
-        minutesRemaining: remaining,
-      };
-    }
-    return { type: "CHECK_OUT" };
-  }
-
+  const minutesSince = (now.getTime() - last.recordedAt.getTime()) / 60000;
   if (minutesSince < windowMinutes) {
     const remaining = windowMinutes - minutesSince;
     return {
-      error: formatWaitMessage("Salida", remaining),
+      error: formatWaitMessage(last.type === "CHECK_IN" ? "Entrada" : "Salida", remaining),
       minutesRemaining: remaining,
     };
   }
 
-  return { type: "CHECK_IN" };
+  // A client clock slightly behind the server must still see the last mark.
+  const asOf = new Date(Math.max(now.getTime(), last.recordedAt.getTime()));
+  return { type: openEntry(marks, asOf) ? "CHECK_OUT" : "CHECK_IN" };
 }
 
-export async function fetchLastAttendanceRecord(
+export async function fetchRecentAttendanceRecords(
   employeeId: string
-): Promise<AttendanceRecord | null> {
+): Promise<RecentAttendanceRecord[]> {
   const res = await fetch(
-    `/api/attendance?employeeId=${encodeURIComponent(employeeId)}&pageSize=1`
+    `/api/attendance?employeeId=${encodeURIComponent(employeeId)}&pageSize=20`
   );
-  if (!res.ok) return null;
-  const data = await res.json() as { data?: AttendanceRecord[] };
-  const record = data.data?.[0];
-  return record ?? null;
+  if (!res.ok) return [];
+  const data = await res.json() as { data?: RecentAttendanceRecord[] };
+  return data.data ?? [];
 }

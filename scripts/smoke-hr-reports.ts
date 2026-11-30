@@ -48,9 +48,16 @@ async function main() {
     prisma.attendanceRecord.findMany({
       where: {
         employeeId: { in: employeeIds },
+        annulledAt: null,
         recordedAt: { gte: from, lte: rangeEnd },
       },
-      select: { employeeId: true, type: true, recordedAt: true },
+      select: {
+        employeeId: true,
+        type: true,
+        recordedAt: true,
+        validationStatus: true,
+        manualBy: true,
+      },
       orderBy: { recordedAt: "asc" },
     }),
     prisma.incident.findMany({

@@ -28,7 +28,7 @@ import {
 import { DEFAULT_FACE_MATCH_THRESHOLD } from "@/lib/face-match-threshold";
 import {
   decideAttendanceMarkType,
-  fetchLastAttendanceRecord,
+  fetchRecentAttendanceRecords,
 } from "@/lib/attendance-window";
 import { getBrowserLocationIfMobile, getClientDeviceClass } from "@/lib/browser-location";
 import { APP_NAME, BRAND } from "@/lib/brand";
@@ -351,11 +351,10 @@ export default function KioskPage() {
       const windowMinutes = branch?.duplicateWindowMinutes ?? 10;
       // GPS en paralelo con la última marcación: no sumar su latencia al flujo.
       const locationPromise = getBrowserLocationIfMobile();
-      const lastRecord = await fetchLastAttendanceRecord(employeeId);
+      const recentRecords = await fetchRecentAttendanceRecords(employeeId);
       const decision = decideAttendanceMarkType(
-        lastRecord,
-        windowMinutes,
-        resolveTimeZone(branch?.timezone)
+        recentRecords,
+        windowMinutes
       );
 
       if ("error" in decision) {

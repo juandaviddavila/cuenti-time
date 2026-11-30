@@ -1,4 +1,10 @@
-import { calendarDateKey, weekdayKey, zonedDateTimeToUtc, dateKeyInZone } from "@/lib/timezone";
+import {
+  addDaysToDateKey,
+  calendarDateKey,
+  weekdayKey,
+  zonedDateTimeToUtc,
+  dateKeyInZone,
+} from "@/lib/timezone";
 
 const DAY_START_FIELDS = {
   monday: "mondayStart",
@@ -81,10 +87,12 @@ export function minutesLate(
   recordedAt: Date,
   scheduledStart: string,
   toleranceMinutes: number,
-  timeZone: string
+  timeZone: string,
+  /** Day the shift starts; defaults to the day of the mark. */
+  workDate: string = dateKeyInZone(recordedAt, timeZone)
 ): number {
   const deadline = new Date(
-    combineDateAndTime(recordedAt, scheduledStart, timeZone).getTime() +
+    zonedDateTimeToUtc(workDate, scheduledStart, timeZone).getTime() +
       toleranceMinutes * 60_000
   );
   if (recordedAt <= deadline) return 0;
@@ -99,10 +107,20 @@ export function minutesEarlyLeave(
   recordedAt: Date,
   scheduledEnd: string,
   toleranceMinutes: number,
-  timeZone: string
+  timeZone: string,
+  /** Anchor of a shift that may end on the following day. */
+  shiftDay: { workDate: string; scheduledStart: string | null } = {
+    workDate: dateKeyInZone(recordedAt, timeZone),
+    scheduledStart: null,
+  }
 ): number {
+  const { workDate, scheduledStart } = shiftDay;
+  const endDate =
+    scheduledStart && scheduledEnd <= scheduledStart
+      ? addDaysToDateKey(workDate, 1)
+      : workDate;
   const earliestAllowed = new Date(
-    combineDateAndTime(recordedAt, scheduledEnd, timeZone).getTime() -
+    zonedDateTimeToUtc(endDate, scheduledEnd, timeZone).getTime() -
       toleranceMinutes * 60_000
   );
   if (recordedAt >= earliestAllowed) return 0;

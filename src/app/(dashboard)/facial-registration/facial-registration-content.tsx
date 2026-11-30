@@ -33,7 +33,7 @@ import {
 import { DEFAULT_FACE_MATCH_THRESHOLD } from "@/lib/face-match-threshold";
 import {
   decideAttendanceMarkType,
-  fetchLastAttendanceRecord,
+  fetchRecentAttendanceRecords,
 } from "@/lib/attendance-window";
 import { resolveTimeZone } from "@/lib/timezone";
 import { getBrowserLocationIfMobile, getClientDeviceClass } from "@/lib/browser-location";
@@ -429,11 +429,10 @@ function FacialRegistrationContent() {
 
     // GPS en paralelo con la última marcación: no sumar su latencia al flujo.
     const locationPromise = getBrowserLocationIfMobile();
-    const lastRecord = await fetchLastAttendanceRecord(activeEmployee.id);
+    const recentRecords = await fetchRecentAttendanceRecords(activeEmployee.id);
     const decision = decideAttendanceMarkType(
-      lastRecord,
-      windowMinutes,
-      resolveTimeZone(branch?.timezone)
+      recentRecords,
+      windowMinutes
     );
 
     if ("error" in decision) {

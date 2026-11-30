@@ -1,5 +1,4 @@
 import { NextRequest, NextResponse } from "next/server";
-import { differenceInMinutes } from "date-fns";
 import { z } from "zod";
 import {
   isApiTokenContext,
@@ -9,12 +8,11 @@ import { prisma } from "@/lib/prisma";
 import { createAuditLog } from "@/lib/audit";
 import {
   DEFAULT_TIMEZONE,
-  dateKeyInZone,
   parseDateParam,
-  resolveTimeZone,
   zonedDateRange,
-  zonedDayRange,
 } from "@/lib/timezone";
+import { checkCapture } from "@/lib/attendance/capture-rules";
+import { ACTIVE_MARKS, loadMarksAround } from "@/lib/attendance/mark-queries";
 import { recordedAtByBranch } from "@/lib/branch-day-filter";
 import { scheduleWebhookEvent } from "@/lib/webhooks/dispatch";
 import { stringToBigint } from "@/lib/bigint";
@@ -90,6 +88,7 @@ export async function GET(request: NextRequest) {
 
   const records = await prisma.attendanceRecord.findMany({
     where: { companyId: stringToBigint(auth.companyId),
+      ...ACTIVE_MARKS,
       ...(employeeId ? { employeeId: employeeIdBigInt } : {}),
       ...(branchId ? { branchId: branchIdBigInt } : {}),
       ...(dayClauses ? { OR: dayClauses } : {}),
@@ -139,7 +138,6 @@ export async function POST(request: NextRequest) {
         companyId: true,
         status: true,
         duplicateWindowMinutes: true,
-        timezone: true,
       },
     }),
   ]);
@@ -162,40 +160,28 @@ export async function POST(request: NextRequest) {
 
   try {
     const record = await prisma.$transaction(async (tx) => {
-      const timeZone = resolveTimeZone(branch.timezone);
-      const { start: dayStart, end: dayEnd } = zonedDayRange(
-        dateKeyInZone(at, timeZone),
-        timeZone
+      const marks = await loadMarksAround(
+        tx,
+        { companyId: stringToBigint(auth.companyId), employeeId: employeeIdBigInt },
+        at
       );
-
-      const lastRecord = await tx.attendanceRecord.findFirst({
-        where: { companyId: stringToBigint(auth.companyId),
-          employeeId: employeeIdBigInt,
-          recordedAt: { gte: dayStart, lte: dayEnd },
-        },
-        orderBy: { recordedAt: "desc" },
-        select: { id: true, type: true, recordedAt: true },
+      const rejection = checkCapture({
+        marks,
+        candidate: { type, recordedAt: at },
+        windowMinutes,
+        now: new Date(),
       });
-
-      const minutesSinceLast = lastRecord
-        ? differenceInMinutes(at, lastRecord.recordedAt)
-        : Infinity;
-      const insideWindow = minutesSinceLast < windowMinutes;
-
-      if (lastRecord?.type === type && insideWindow) {
+      if (rejection) {
+        const messages = {
+          DUPLICATE:
+            type === "CHECK_IN"
+              ? `Ya existe una entrada reciente de ${employee.fullName}. Debe esperar ${windowMinutes} minutos.`
+              : `Ya existe una salida reciente de ${employee.fullName}. Debe esperar ${windowMinutes} minutos.`,
+          NO_OPEN_ENTRY: `El empleado ${employee.fullName} no tiene una entrada abierta en las 16 horas anteriores.`,
+          FUTURE: "No se permiten marcaciones con hora futura.",
+        };
         throw new DuplicateRecordError(
-          type === "CHECK_IN"
-            ? `Ya existe una entrada reciente de ${employee.fullName}. Debe esperar ${windowMinutes} minutos.`
-            : `Ya existe una salida reciente de ${employee.fullName}. Debe esperar ${windowMinutes} minutos.`
-        );
-      }
-
-      if (
-        type === "CHECK_OUT" &&
-        (!lastRecord || (lastRecord.type === "CHECK_OUT" && insideWindow))
-      ) {
-        throw new DuplicateRecordError(
-          `El empleado ${employee.fullName} no tiene una entrada registrada hoy.`
+          rejection.code === "CONFLICT" ? rejection.reason : messages[rejection.code]
         );
       }
 
