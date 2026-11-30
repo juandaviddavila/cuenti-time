@@ -56,7 +56,7 @@ async function main() {
         type: true,
         recordedAt: true,
         validationStatus: true,
-        manualBy: true,
+        validatedAt: true,
       },
       orderBy: { recordedAt: "asc" },
     }),
