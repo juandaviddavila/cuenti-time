@@ -20,8 +20,8 @@ export interface PairingMark {
   recordedAt: Date;
   /** Missing means valid. */
   validationStatus?: string | null;
-  /** Set by the server when a person adds or corrects the mark. */
-  manualBy?: string | null;
+  /** Set only when a person explicitly accepts a mark that failed validation. */
+  validatedAt?: Date | string | null;
   annulledAt?: Date | string | null;
 }
 
@@ -55,12 +55,15 @@ export interface PairingResult<M extends PairingMark> {
   unclosed: { mark: M; expired: boolean } | null;
 }
 
-/** Only valid or manually corrected marks compute; annulled ones never do. */
+/**
+ * Only marks that passed validation, or were explicitly accepted by a person,
+ * compute; annulled ones never do. Editing a mark is not accepting it.
+ */
 export function isComputableMark(
-  mark: Pick<PairingMark, "validationStatus" | "manualBy" | "annulledAt">
+  mark: Pick<PairingMark, "validationStatus" | "validatedAt" | "annulledAt">
 ): boolean {
   if (mark.annulledAt) return false;
-  return (mark.validationStatus ?? "SUCCESS") === "SUCCESS" || Boolean(mark.manualBy);
+  return (mark.validationStatus ?? "SUCCESS") === "SUCCESS" || Boolean(mark.validatedAt);
 }
 
 export function truncateToMinute(date: Date): Date {

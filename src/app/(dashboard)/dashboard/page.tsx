@@ -142,7 +142,7 @@ export default async function DashboardPage() {
       type: true,
       recordedAt: true,
       validationStatus: true,
-      manualBy: true,
+      validatedAt: true,
     },
   });
   const marksByEmployee = new Map<bigint, typeof recentMarks>();

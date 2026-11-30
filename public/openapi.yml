@@ -180,7 +180,7 @@ paths:
           in: query
           schema: { type: string }
       responses:
-        "200": { description: "Registros de asistencia vigentes (las marcas anuladas no se incluyen). Cada registro agrega annulledAt, annulledBy y annulmentReason (null)." }
+        "200": { description: "Registros de asistencia vigentes (las marcas anuladas no se incluyen). Cada registro agrega annulledAt, annulledBy, annulmentReason, validatedAt y validatedBy (null por defecto). Una marca con validationStatus distinto de SUCCESS solo cuenta si tiene validatedAt (aceptación explícita en el panel)." }
     post:
       summary: Registrar entrada o salida
       description: >-

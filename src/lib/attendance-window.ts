@@ -14,7 +14,7 @@ export type AttendanceWindowResult = AttendanceWindowDecision | AttendanceWindow
 
 export type RecentAttendanceRecord = Pick<AttendanceRecord, "id" | "type" | "recordedAt"> & {
   validationStatus?: string | null;
-  manualBy?: string | null;
+  validatedAt?: string | null;
 };
 
 function formatWaitMessage(kind: "Entrada" | "Salida", remainingMinutes: number): string {

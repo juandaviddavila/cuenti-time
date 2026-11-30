@@ -36,7 +36,7 @@ function checkRequest(author: CorrectionAuthor, reason: string): Failure | null 
 }
 
 function history(
-  action: "ADD" | "EDIT" | "ANNUL",
+  action: "ADD" | "EDIT" | "VALIDATE" | "ANNUL",
   author: CorrectionAuthor,
   reason: string,
   now: Date,
@@ -177,7 +177,13 @@ export async function editMark(
   db: PrismaClient,
   author: CorrectionAuthor,
   id: string,
-  input: { recordedAt: Date; notes?: string | null; reason: string },
+  input: {
+    recordedAt: Date;
+    notes?: string | null;
+    reason: string;
+    /** Explicit acceptance of a mark that failed validation, so that it counts. */
+    countTowardHours?: boolean;
+  },
   now: Date = new Date()
 ): Promise<CorrectionResult> {
   const invalid = checkRequest(author, input.reason);
@@ -190,10 +196,15 @@ export async function editMark(
     const previous = await lockAndReload(tx, found.record);
     if (!previous) return fail(404, NOT_FOUND);
     const computable = isComputableMark(previous);
+    const accepting = !computable && input.countTowardHours === true;
     // Forms send whole minutes: the same minute means the time was not touched.
     const sameTime = minutesBetween(previous.recordedAt, input.recordedAt) === 0;
     const recordedAt = sameTime ? previous.recordedAt : input.recordedAt;
-    if (!sameTime || !computable) {
+    if (!sameTime && recordedAt.getTime() > now.getTime()) {
+      return fail(422, "No se permiten horas futuras.");
+    }
+    // A mark that will not count cannot break the sequence.
+    if (accepting || (computable && !sameTime)) {
       const marks = await loadMarksAround(
         tx,
         { companyId: previous.companyId, employeeId: previous.employeeId },
@@ -215,10 +226,11 @@ export async function editMark(
         notes: input.notes === undefined ? previous.notes : input.notes,
         isManual: true,
         manualBy: author.userId,
+        ...(accepting ? { validatedAt: now, validatedBy: author.userId } : {}),
       },
     });
     await tx.attendanceCorrection.create({
-      data: history("EDIT", author, input.reason, now, record, previous),
+      data: history(accepting ? "VALIDATE" : "EDIT", author, input.reason, now, record, previous),
     });
     return { ok: true, record, previous };
   });

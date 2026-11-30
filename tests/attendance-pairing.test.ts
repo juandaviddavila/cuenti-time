@@ -52,12 +52,13 @@ describe("session pairing", () => {
     assert.deepEqual(kinds(marks), ["REPEATED_ENTRY"]);
   });
 
-  it("AT08 only computes valid or manually corrected marks", () => {
+  it("AT08 only computes valid marks or those explicitly accepted by a person", () => {
     const bad = [IN("2026-11-17 08:00"), OUT("2026-11-17 17:00", { validationStatus: "LOW_CONFIDENCE" })];
     assert.equal(worked(bad), 0);
     assert.deepEqual(kinds(bad).sort(), ["INVALID_MARK", "MISSING_OUT"]);
-    const fixed = [bad[0], { ...bad[1], manualBy: "7" }];
-    assert.equal(worked(fixed), 540);
+    // Having been edited is not enough: only the explicit acceptance counts.
+    assert.equal(worked([bad[0], { ...bad[1], manualBy: "7" }]), 0);
+    assert.equal(worked([bad[0], { ...bad[1], validatedAt: LATER }]), 540);
   });
 
   it("ignores annulled marks", () => {
@@ -91,7 +92,11 @@ describe("session pairing", () => {
 describe("kiosk and facial registration decision", () => {
   const decide = (marks: ReturnType<typeof IN>[], now: string, window = 10) =>
     decideAttendanceMarkType(
-      marks.map((m) => ({ ...m, recordedAt: m.recordedAt.toISOString() })),
+      marks.map((m) => ({
+        ...m,
+        recordedAt: m.recordedAt.toISOString(),
+        validatedAt: m.validatedAt?.toISOString() ?? null,
+      })),
       window,
       at(now)
     );

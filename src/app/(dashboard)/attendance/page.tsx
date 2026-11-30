@@ -6,6 +6,7 @@ import { resolveTimeZone, todayDateKey, zonedDateRange } from "@/lib/timezone";
 import { recordedAtByBranch } from "@/lib/branch-day-filter";
 import { serializeRecords } from "@/lib/bigint";
 import { ACTIVE_MARKS } from "@/lib/attendance/mark-queries";
+import { isComputableMark } from "@/lib/attendance/pairing";
 
 export default async function AttendancePage() {
   const session = await getServerSession();
@@ -88,6 +89,7 @@ export default async function AttendancePage() {
         recordedAt: r.recordedAt.toISOString(),
         timeZone: resolveTimeZone(r.branch.timezone),
         validationStatus: r.validationStatus,
+        countsTowardHours: isComputableMark(r),
         confidenceScore: r.confidenceScore ?? undefined,
         isManual: r.isManual,
         notes: r.notes ?? undefined,

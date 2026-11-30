@@ -124,7 +124,7 @@ export async function loadWeeklyReport(
           recordedAt: true,
           validationStatus: true,
           isManual: true,
-          manualBy: true,
+          validatedAt: true,
           annulledAt: true,
         },
       })
@@ -169,7 +169,7 @@ export async function loadWeeklyReport(
       recordedAt: r.recordedAt,
       validationStatus: r.validationStatus,
       isManual: r.isManual,
-      manualBy: r.manualBy,
+      validatedAt: r.validatedAt,
       annulledAt: r.annulledAt,
       canCorrect: editableIds.has(r.branchId),
     })),

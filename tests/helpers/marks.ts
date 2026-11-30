@@ -13,7 +13,7 @@ let sequence = 0;
 export function mark(
   type: "CHECK_IN" | "CHECK_OUT",
   local: string,
-  extra: { id?: string; validationStatus?: string; manualBy?: string | null; annulledAt?: Date | null } = {}
+  extra: { id?: string; validationStatus?: string; manualBy?: string | null; validatedAt?: Date | null; annulledAt?: Date | null } = {}
 ) {
   sequence += 1;
   return {
@@ -22,6 +22,7 @@ export function mark(
     recordedAt: at(local),
     validationStatus: extra.validationStatus ?? "SUCCESS",
     manualBy: extra.manualBy ?? null,
+    validatedAt: extra.validatedAt ?? null,
     annulledAt: extra.annulledAt ?? null,
   };
 }

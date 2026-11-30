@@ -36,7 +36,7 @@ export async function loadMarksAround(
         lte: new Date(Math.max(...times) + NEIGHBOURHOOD_MS),
       },
     },
-    select: { id: true, type: true, recordedAt: true, validationStatus: true, manualBy: true },
+    select: { id: true, type: true, recordedAt: true, validationStatus: true, validatedAt: true },
   });
   return records.map((record) => ({ ...record, id: bigintToString(record.id) }));
 }

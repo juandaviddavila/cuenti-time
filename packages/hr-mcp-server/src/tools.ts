@@ -514,7 +514,7 @@ const getPresentNow: ToolHandler = {
             type: true,
             recordedAt: true,
             validationStatus: true,
-            manualBy: true,
+            validatedAt: true,
             employee: {
               select: {
                 id: true,

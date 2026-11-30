@@ -296,6 +296,10 @@ model AttendanceRecord {
   notes            String?
   isManual         Boolean          @default(false)
   manualBy         String?
+  /// Set only when a person explicitly accepts a mark that failed validation so
+  /// that it counts. validationStatus keeps the original result as evidence.
+  validatedAt      DateTime?
+  validatedBy      String?
   /// Annulled marks stop computing but are never deleted.
   annulledAt       DateTime?
   annulledBy       String?
@@ -319,7 +323,7 @@ model AttendanceCorrection {
   id                       BigInt            @id @default(autoincrement())
   companyId                BigInt
   attendanceId             BigInt
-  /// ADD | EDIT | ANNUL
+  /// ADD | EDIT | VALIDATE | ANNUL
   action                   String
   authorId                 String
   authorName               String

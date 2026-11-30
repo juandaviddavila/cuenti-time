@@ -164,6 +164,106 @@ describe("manual corrections", () => {
   });
 });
 
+describe("marks that failed validation", () => {
+  function spoofed() {
+    const context = setup();
+    context.data.records.push({
+      ...record(6, 100, 10, "CHECK_OUT", "2026-11-17 17:00"), validationStatus: "SPOOFING_DETECTED",
+    });
+    return context;
+  }
+  const edit = (
+    db: PrismaClient,
+    extra: { local?: string; notes?: string; reason?: string; countTowardHours?: boolean } = {}
+  ) =>
+    editMark(db, author(admin), "6", {
+      recordedAt: at(extra.local ?? "2026-11-17 17:00"),
+      notes: extra.notes,
+      reason: extra.reason ?? "Revisado con supervisor",
+      countTowardHours: extra.countTowardHours,
+    }, NOW);
+  const ana = async (db: PrismaClient) => {
+    const result = await weekly(db, admin);
+    assert.ok(result.ok);
+    const found = result.data.rows.find((r) => r.name === "Ana");
+    assert.ok(found);
+    return found;
+  };
+  const summary = async (db: PrismaClient) => {
+    const row = await ana(db);
+    const mark = row.days.flatMap((d) => d.marks).find((m) => m.id === "6");
+    return [row.workedMinutes, row.status, row.pendingCount, mark?.state, mark?.validationStatus];
+  };
+  const untouched = [240, "INCOMPLETE", 1, "REJECTED", "SPOOFING_DETECTED"];
+
+  it("keeps validation state and totals when only the note is saved", async () => {
+    const { data, db } = spoofed();
+    assert.deepEqual(await summary(db), untouched);
+    assert.ok((await edit(db, { notes: "Solo una nota" })).ok);
+    assert.deepEqual(await summary(db), untouched);
+    const saved = data.records[data.records.length - 1];
+    assert.deepEqual(
+      [saved.notes, saved.validationStatus, saved.validatedAt ?? null],
+      ["Solo una nota", "SPOOFING_DETECTED", null]
+    );
+    assert.deepEqual(
+      data.corrections.map((c) => [c.action, c.previousValidationStatus]),
+      [["EDIT", "SPOOFING_DETECTED"]]
+    );
+  });
+
+  it("does not count it after changing its time", async () => {
+    const { db } = spoofed();
+    assert.ok((await edit(db, { local: "2026-11-17 16:30" })).ok);
+    assert.deepEqual(await summary(db), untouched);
+    const future = await edit(db, { local: "2026-12-05 08:00" });
+    assert.equal(future.ok ? 200 : future.status, 422);
+  });
+
+  it("counts it only on explicit request, keeping the original status as evidence", async () => {
+    const { data, db } = spoofed();
+    assert.ok((await edit(db, { countTowardHours: true })).ok);
+    assert.deepEqual((await summary(db)).slice(0, 2), [780, "COMPLETE"]);
+    const saved = data.records[data.records.length - 1];
+    assert.deepEqual(
+      [saved.validationStatus, saved.validatedAt, saved.validatedBy],
+      ["SPOOFING_DETECTED", NOW, "1"]
+    );
+    const [change] = data.corrections;
+    assert.deepEqual(
+      [change.action, change.previousValidationStatus, change.authorName, change.reason, change.createdAt],
+      ["VALIDATE", "SPOOFING_DETECTED", "Laura", "Revisado con supervisor", NOW]
+    );
+    const history = (await ana(db)).days.flatMap((d) => d.marks).find((m) => m.id === "6")?.history;
+    assert.deepEqual(
+      [history?.[0].action, history?.[0].previousValidationStatus],
+      ["VALIDATE", "SPOOFING_DETECTED"]
+    );
+    // A later note keeps it counting and is a plain edit.
+    assert.ok((await edit(db, { notes: "Nota posterior" })).ok);
+    assert.equal((await ana(db)).workedMinutes, 780);
+    assert.equal(data.corrections[1].action, "EDIT");
+  });
+
+  it("requires a reason and a valid sequence to count it", async () => {
+    const { data, db } = spoofed();
+    const noReason = await edit(db, { countTowardHours: true, reason: " " });
+    const overlapping = await edit(db, { countTowardHours: true, local: "2026-11-18 09:00" });
+    assert.deepEqual(
+      [noReason, overlapping].map((r) => (r.ok ? 200 : r.status)),
+      [400, 422]
+    );
+    assert.equal(data.corrections.length, 0);
+    assert.deepEqual(await summary(db), untouched);
+  });
+
+  it("ignores the request on a mark that already counts", async () => {
+    const { data, db } = setup();
+    assert.ok((await editMark(db, author(admin), "1", { recordedAt: at("2026-11-17 08:00"), reason: "Nota", countTowardHours: true }, NOW)).ok);
+    assert.deepEqual([data.records[0].validatedAt ?? null, data.corrections[0].action], [null, "EDIT"]);
+  });
+});
+
 describe("parallel corrections", () => {
   const statuses = (results: Awaited<ReturnType<typeof annulMark>>[]) =>
     results.map((r) => (r.ok ? 200 : r.status)).sort();

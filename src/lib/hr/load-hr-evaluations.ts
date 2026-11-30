@@ -161,7 +161,7 @@ export async function loadHrEvaluations(
             type: true,
             recordedAt: true,
             validationStatus: true,
-            manualBy: true,
+            validatedAt: true,
           },
         }),
     employeeIds.length === 0
@@ -288,7 +288,7 @@ export async function loadHrEvaluations(
       type: r.type,
       recordedAt: r.recordedAt,
       validationStatus: r.validationStatus,
-      manualBy: r.manualBy,
+      validatedAt: r.validatedAt,
     })),
     novelties,
     toleranceByCompany,

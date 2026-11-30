@@ -13,6 +13,7 @@ import {
 import { toast } from "sonner";
 import { PageHeader } from "@/components/shared/page-header";
 import { StatusBadge } from "@/components/shared/status-badge";
+import { CountMarkConfirmation } from "@/components/shared/count-mark-confirmation";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
@@ -73,6 +74,8 @@ interface AttendanceRow {
   /** Zona de la sucursal donde se marcó. */
   timeZone: string;
   validationStatus: ValidationResult;
+  /** False when it failed validation and nobody has accepted it. */
+  countsTowardHours: boolean;
   confidenceScore?: number;
   isManual: boolean;
   notes?: string;
@@ -114,6 +117,7 @@ export function AttendanceClient({ records: initialRecords, stats, userRole }: P
   const [editNotes, setEditNotes] = useState("");
   const [deleteTarget, setDeleteTarget] = useState<AttendanceRow | null>(null);
   const [reason, setReason] = useState("");
+  const [countTowardHours, setCountTowardHours] = useState(false);
   const [saving, setSaving] = useState(false);
 
   const canManage =
@@ -147,6 +151,7 @@ export function AttendanceClient({ records: initialRecords, stats, userRole }: P
     );
     setEditNotes(row.notes ?? "");
     setReason("");
+    setCountTowardHours(false);
   }
 
   async function saveEdit() {
@@ -171,6 +176,7 @@ export function AttendanceClient({ records: initialRecords, stats, userRole }: P
           recordedAt,
           notes: editNotes.trim() || null,
           reason,
+          countTowardHours,
         }),
       });
       if (!res.ok) {
@@ -180,7 +186,13 @@ export function AttendanceClient({ records: initialRecords, stats, userRole }: P
       setRecords((prev) =>
         prev.map((r) =>
           r.id === editTarget.id
-            ? { ...r, recordedAt, notes: editNotes.trim() || undefined, isManual: true }
+            ? {
+                ...r,
+                recordedAt,
+                notes: editNotes.trim() || undefined,
+                isManual: true,
+                countsTowardHours: r.countsTowardHours || countTowardHours,
+              }
             : r
         )
       );
@@ -534,6 +546,13 @@ export function AttendanceClient({ records: initialRecords, stats, userRole }: P
                   onChange={(e) => setEditDatetime(e.target.value)}
                 />
               </div>
+              {!editTarget.countsTowardHours && (
+                <CountMarkConfirmation
+                  validationStatus={editTarget.validationStatus}
+                  checked={countTowardHours}
+                  onChange={setCountTowardHours}
+                />
+              )}
               <div className="space-y-2">
                 <Label htmlFor="attendance-reason">Motivo de la corrección (obligatorio)</Label>
                 <Textarea

@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { toast } from "sonner";
+import { CountMarkConfirmation } from "@/components/shared/count-mark-confirmation";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -57,6 +58,7 @@ export function MarkCorrectionDialog({ target, branches, onClose, onSaved }: Pro
   const [date, setDate] = useState(initial.date);
   const [time, setTime] = useState(initial.time);
   const [reason, setReason] = useState("");
+  const [countTowardHours, setCountTowardHours] = useState(false);
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
 
@@ -87,7 +89,7 @@ export function MarkCorrectionDialog({ target, branches, onClose, onSaved }: Pro
             body: { employeeId: target.row.employeeId, branchId, type, recordedAt, reason },
           }
         : target.action === "edit"
-          ? { url: `/api/attendance/${target.mark.id}`, method: "PUT", body: { recordedAt, reason } }
+          ? { url: `/api/attendance/${target.mark.id}`, method: "PUT", body: { recordedAt, reason, countTowardHours } }
           : { url: `/api/attendance/${target.mark.id}`, method: "DELETE", body: { reason } };
 
     setSaving(true);
@@ -163,6 +165,13 @@ export function MarkCorrectionDialog({ target, branches, onClose, onSaved }: Pro
             <p className="text-sm">
               La marca deja de sumar, pero se conserva con su valor y su historial.
             </p>
+          )}
+          {target.action === "edit" && target.mark.state === "REJECTED" && (
+            <CountMarkConfirmation
+              validationStatus={target.mark.validationStatus}
+              checked={countTowardHours}
+              onChange={setCountTowardHours}
+            />
           )}
           <div className="space-y-2">
             <Label htmlFor="correction-reason">Motivo (obligatorio)</Label>

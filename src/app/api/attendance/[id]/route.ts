@@ -12,6 +12,8 @@ const updateAttendanceSchema = z.object({
   recordedAt: z.string().datetime(),
   notes: z.string().max(500).optional().nullable(),
   reason: z.string({ error: "El motivo es obligatorio" }),
+  /** Explicit acceptance of a mark that failed validation. Never implied. */
+  countTowardHours: z.boolean().optional(),
 });
 
 const annulAttendanceSchema = z.object({
@@ -39,6 +41,7 @@ export async function PUT(request: NextRequest, { params }: RouteParams) {
       recordedAt: new Date(parsed.data.recordedAt),
       notes: parsed.data.notes,
       reason: parsed.data.reason,
+      countTowardHours: parsed.data.countTowardHours,
     });
     if (!result.ok) {
       return NextResponse.json({ error: result.error }, { status: result.status });
@@ -57,6 +60,8 @@ export async function PUT(request: NextRequest, { params }: RouteParams) {
         type: previous?.type,
         isManual: previous?.isManual,
         notes: previous?.notes,
+        validationStatus: previous?.validationStatus,
+        validatedAt: previous?.validatedAt,
       },
       newValues: {
         recordedAt: record.recordedAt,
@@ -64,6 +69,9 @@ export async function PUT(request: NextRequest, { params }: RouteParams) {
         isManual: record.isManual,
         notes: record.notes,
         manualBy: record.manualBy,
+        validationStatus: record.validationStatus,
+        validatedAt: record.validatedAt,
+        acceptedToCount: !previous?.validatedAt && Boolean(record.validatedAt),
         reason: parsed.data.reason,
       },
     });

@@ -51,9 +51,16 @@ export const VALIDATION_STATUS_LABELS: Record<string, string> = {
   MULTIPLE_FACES: "Múltiples rostros",
 };
 
+/** Shown before a person makes a rejected mark count. */
+export function acceptanceWarning(validationStatus: string): string {
+  const why = VALIDATION_STATUS_LABELS[validationStatus] ?? "Sin validar";
+  return `Atención: esta marca no pasó la validación (${why.toLowerCase()}). Si la cuenta, se sumará en las horas trabajadas. Hágalo solo si confirmó con un soporte que es real. Quedará registrado su nombre, la fecha, el motivo y el estado anterior.`;
+}
+
 export const CORRECTION_ACTION_LABELS = {
   ADD: "Agregada",
   EDIT: "Editada",
+  VALIDATE: "Aceptada para sumar",
   ANNUL: "Anulada",
 } as const;
 
@@ -215,7 +222,7 @@ function alertMessage({ kind, marks }: PairingIssue<WeeklyMarkInput>): string {
     case "INVALID_MARK": {
       const label = MARK_TYPE_LABELS[first.type].toLowerCase();
       const why = VALIDATION_STATUS_LABELS[first.validationStatus ?? ""] ?? "Sin validar";
-      return `La ${label} de las ${time} no pasó la validación (${why.toLowerCase()}) y no se suma. Si es real, corríjala; si no, anúlela.`;
+      return `La ${label} de las ${time} no pasó la validación (${why.toLowerCase()}) y no se suma. Si confirmó que es real, use Corregir y marque "Contar esta marca en las horas"; si no, anúlela.`;
     }
   }
 }
