@@ -1,5 +1,3 @@
-import { format } from "date-fns";
-import { es } from "date-fns/locale";
 import {
   getShiftEndTime,
   getShiftStartTime,
@@ -9,7 +7,13 @@ import {
   type EmployeeShiftAssignment,
   type ShiftScheduleLike,
 } from "@/lib/shift-schedule";
-import { localDateKey } from "@/lib/hr/local-date";
+import {
+  calendarDateKey,
+  dateKeyInZone,
+  formatDateKey,
+  formatTimeInZone,
+  resolveTimeZone,
+} from "@/lib/timezone";
 
 export type DayOutcome =
   | "PRESENTE"
@@ -64,6 +68,8 @@ export interface EmployeeDayContext {
   branchName: string;
   positionName: string | null;
   companyId: string;
+  /** IANA zone of the employee's branch; defaults to DEFAULT_TIMEZONE. */
+  timeZone?: string | null;
 }
 
 export interface DayEvaluation {
@@ -101,10 +107,6 @@ export interface DayEvaluation {
   isWorkDay: boolean;
 }
 
-function toTimeString(date: Date): string {
-  return format(date, "HH:mm", { locale: es });
-}
-
 function noveltyScopeScore(n: NoveltyInput): number {
   if (n.employeeId) return 3;
   if (n.shiftId) return 2;
@@ -128,16 +130,17 @@ interface ResolvedNovelty {
 function resolveNoveltiesForDay(
   novelties: NoveltyInput[],
   employee: EmployeeDayContext,
-  day: Date,
-  shiftId: string | null
+  dayKey: string,
+  shiftId: string | null,
+  timeZone: string
 ): ResolvedNovelty | null {
-  const dayKey = localDateKey(day);
   const matches = novelties.filter((n) => {
-    if (localDateKey(n.date) !== dayKey) return false;
-    if (n.employeeId) return n.employeeId === employee.id;
-    if (n.shiftId) return Boolean(shiftId && n.shiftId === shiftId);
-    if (n.branchId) return n.branchId === employee.branchId;
-    return false;
+    const inScope = n.employeeId
+      ? n.employeeId === employee.id
+      : n.shiftId
+        ? n.shiftId === shiftId
+        : n.branchId === employee.branchId;
+    return inScope && calendarDateKey(n.date, timeZone) === dayKey;
   });
 
   if (matches.length === 0) return null;
@@ -177,11 +180,12 @@ function resolveNoveltiesForDay(
 }
 
 function buildRecordsByDay(
-  records: AttendanceMark[]
+  records: AttendanceMark[],
+  timeZone: string
 ): Map<string, AttendanceMark[]> {
   const map = new Map<string, AttendanceMark[]>();
   for (const r of records) {
-    const key = `${r.employeeId}:${localDateKey(r.recordedAt)}`;
+    const key = `${r.employeeId}:${dateKeyInZone(r.recordedAt, timeZone)}`;
     const list = map.get(key);
     if (list) {
       list.push(r);
@@ -194,7 +198,8 @@ function buildRecordsByDay(
 
 export function evaluateEmployeeDay(params: {
   employee: EmployeeDayContext;
-  day: Date;
+  /** Calendar day (yyyy-MM-dd) in the employee's zone. */
+  day: string;
   assignments: EmployeeShiftAssignment[];
   records?: AttendanceMark[];
   recordsByDay?: Map<string, AttendanceMark[]>;
@@ -213,9 +218,9 @@ export function evaluateEmployeeDay(params: {
     earlyLeaveToleranceMinutes = 0,
   } = params;
 
-  const dayKey = localDateKey(day);
+  const timeZone = resolveTimeZone(employee.timeZone);
 
-  const assignment = pickActiveShiftForDate(assignments, employee.id, day);
+  const assignment = pickActiveShiftForDate(assignments, employee.id, day, timeZone);
   const shift = assignment?.shift ?? null;
   const shiftId =
     assignment?.shiftId ??
@@ -229,25 +234,35 @@ export function evaluateEmployeeDay(params: {
   let scheduledStart = shift ? getShiftStartTime(shift, day) : null;
   let scheduledEnd = shift ? getShiftEndTime(shift, day) : null;
 
-  const resolved = resolveNoveltiesForDay(novelties, employee, day, shiftId);
+  const resolved = resolveNoveltiesForDay(
+    novelties,
+    employee,
+    day,
+    shiftId,
+    timeZone
+  );
   if (resolved?.overrideStart) scheduledStart = resolved.overrideStart;
   if (resolved?.overrideEnd) scheduledEnd = resolved.overrideEnd;
 
   const isWorkDay = Boolean(scheduledStart);
   const dayRecords = recordsByDay
-    ? (recordsByDay.get(`${employee.id}:${dayKey}`) ?? [])
+    ? (recordsByDay.get(`${employee.id}:${day}`) ?? [])
     : records?.filter(
         (r) =>
           r.employeeId === employee.id &&
-          localDateKey(r.recordedAt) === dayKey
+          dateKeyInZone(r.recordedAt, timeZone) === day
       ) ?? [];
   const checkInRec = dayRecords.find((r) => r.type === "CHECK_IN");
   const checkOutRec = [...dayRecords]
     .reverse()
     .find((r) => r.type === "CHECK_OUT");
 
-  const checkIn = checkInRec ? toTimeString(checkInRec.recordedAt) : null;
-  const checkOut = checkOutRec ? toTimeString(checkOutRec.recordedAt) : null;
+  const checkIn = checkInRec
+    ? formatTimeInZone(checkInRec.recordedAt, timeZone)
+    : null;
+  const checkOut = checkOutRec
+    ? formatTimeInZone(checkOutRec.recordedAt, timeZone)
+    : null;
 
   let lateMinutes = 0;
   let earlyLeaveMinutes = 0;
@@ -267,7 +282,8 @@ export function evaluateEmployeeDay(params: {
       lateMinutes = minutesLate(
         checkInRec.recordedAt,
         scheduledStart,
-        toleranceMinutes
+        toleranceMinutes,
+        timeZone
       );
     }
     outcome = "SIN_SALIDA";
@@ -276,14 +292,16 @@ export function evaluateEmployeeDay(params: {
       lateMinutes = minutesLate(
         checkInRec.recordedAt,
         scheduledStart,
-        toleranceMinutes
+        toleranceMinutes,
+        timeZone
       );
     }
     if (scheduledEnd) {
       earlyLeaveMinutes = minutesEarlyLeave(
         checkOutRec.recordedAt,
         scheduledEnd,
-        earlyLeaveToleranceMinutes
+        earlyLeaveToleranceMinutes,
+        timeZone
       );
     }
 
@@ -302,8 +320,8 @@ export function evaluateEmployeeDay(params: {
   }
 
   return {
-    date: localDateKey(day),
-    dayName: format(day, "EEEE", { locale: es }),
+    date: day,
+    dayName: formatDateKey(day, { weekday: "long" }),
     employeeId: employee.id,
     employeeName: employee.fullName,
     documentNumber: employee.documentNumber,
@@ -339,7 +357,8 @@ export function evaluateEmployeeDay(params: {
 
 export function evaluatePeriod(params: {
   employees: EmployeeDayContext[];
-  days: Date[];
+  /** Calendar days, shared or resolved per employee. */
+  days: string[] | ((employee: EmployeeDayContext) => string[]);
   assignments: EmployeeShiftAssignment[];
   records: AttendanceMark[];
   novelties: NoveltyInput[];
@@ -361,14 +380,23 @@ export function evaluatePeriod(params: {
   } = params;
 
   const rows: DayEvaluation[] = [];
-  const recordsByDay = buildRecordsByDay(records);
+  const recordsByEmployee = new Map<string, AttendanceMark[]>();
+  for (const record of records) {
+    const list = recordsByEmployee.get(record.employeeId);
+    if (list) list.push(record);
+    else recordsByEmployee.set(record.employeeId, [record]);
+  }
   for (const employee of employees) {
+    const recordsByDay = buildRecordsByDay(
+      recordsByEmployee.get(employee.id) ?? [],
+      resolveTimeZone(employee.timeZone)
+    );
     const tolerance =
       toleranceByCompany.get(employee.companyId) ?? defaultTolerance;
     const earlyTolerance =
       earlyLeaveToleranceByCompany?.get(employee.companyId) ??
       defaultEarlyLeaveTolerance;
-    for (const day of days) {
+    for (const day of typeof days === "function" ? days(employee) : days) {
       rows.push(
         evaluateEmployeeDay({
           employee,

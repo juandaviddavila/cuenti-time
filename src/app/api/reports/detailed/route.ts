@@ -1,8 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
-import { startOfMonth, endOfMonth, differenceInMinutes } from "date-fns";
+import { differenceInMinutes } from "date-fns";
 import { requireSession } from "@/lib/server-auth";
 import { loadHrEvaluations } from "@/lib/hr/load-hr-evaluations";
-import { parseLocalDateParam } from "@/lib/hr/local-date";
+import { monthReportRange } from "@/lib/hr/report-range";
 
 function minutesToDuration(totalMinutes: number) {
   const h = Math.floor(totalMinutes / 60);
@@ -40,17 +40,17 @@ export async function GET(request: NextRequest) {
   );
   const branchId = searchParams.get("branchId") ?? undefined;
   const showAbsences = searchParams.get("showAbsences") === "true";
-  const from = searchParams.get("from");
-  const to = searchParams.get("to");
-
-  const now = new Date();
-  const start = from ? parseLocalDateParam(from) : startOfMonth(now);
-  const end = to ? parseLocalDateParam(to) : endOfMonth(now);
+  const requested = monthReportRange(
+    searchParams.get("from"),
+    searchParams.get("to")
+  );
+  if ("error" in requested) {
+    return NextResponse.json({ error: "Rango de fechas inválido" }, { status: 400 });
+  }
 
   try {
     const result = await loadHrEvaluations(session, {
-      from: start,
-      to: end,
+      range: requested.range,
       branchId,
       employeeIds: employeeIds.length > 0 ? employeeIds : undefined,
       positionIds: positionIds.length > 0 ? positionIds : undefined,

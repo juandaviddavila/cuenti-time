@@ -2,7 +2,8 @@ import { redirect } from "next/navigation";
 import { prisma } from "@/lib/prisma";
 import { getServerSession, getCompanyFilter } from "@/lib/server-auth";
 import { AttendanceClient } from "./attendance-client";
-import { startOfDay, endOfDay } from "date-fns";
+import { resolveTimeZone, todayDateKey, zonedDateRange } from "@/lib/timezone";
+import { recordedAtByBranch } from "@/lib/branch-day-filter";
 import { serializeRecords } from "@/lib/bigint";
 
 export default async function AttendancePage() {
@@ -10,9 +11,15 @@ export default async function AttendancePage() {
   if (!session) redirect("/login");
 
   const companyFilter = getCompanyFilter(session);
-  const today = new Date();
-  const todayStart = startOfDay(today);
-  const todayEnd = endOfDay(today);
+  const now = new Date();
+  const branchZones = await prisma.branch.findMany({
+    where: companyFilter,
+    select: { id: true, timezone: true },
+  });
+  const todayRecords = recordedAtByBranch(branchZones, (zone) => {
+    const day = todayDateKey(zone, now);
+    return zonedDateRange(day, day, zone);
+  });
 
   const [records, checkInsToday, checkOutsToday, successToday, facialFails] =
     await Promise.all([
@@ -22,28 +29,28 @@ export default async function AttendancePage() {
         orderBy: { recordedAt: "desc" },
         include: {
           employee: { select: { fullName: true, photo: true, position: { select: { name: true } } } },
-          branch: { select: { name: true } },
+          branch: { select: { name: true, timezone: true } },
         },
       }),
       prisma.attendanceRecord.count({
         where: {
           ...companyFilter,
           type: "CHECK_IN",
-          recordedAt: { gte: todayStart, lte: todayEnd },
+          OR: todayRecords,
         },
       }),
       prisma.attendanceRecord.count({
         where: {
           ...companyFilter,
           type: "CHECK_OUT",
-          recordedAt: { gte: todayStart, lte: todayEnd },
+          OR: todayRecords,
         },
       }),
       prisma.attendanceRecord.count({
         where: {
           ...companyFilter,
           validationStatus: "SUCCESS",
-          recordedAt: { gte: todayStart, lte: todayEnd },
+          OR: todayRecords,
         },
       }),
       prisma.attendanceRecord.count({
@@ -57,7 +64,7 @@ export default async function AttendancePage() {
               "FACE_NOT_FOUND",
             ],
           },
-          recordedAt: { gte: todayStart, lte: todayEnd },
+          OR: todayRecords,
         },
       }),
     ]);
@@ -77,6 +84,7 @@ export default async function AttendancePage() {
         branchName: r.branch.name,
         type: r.type,
         recordedAt: r.recordedAt.toISOString(),
+        timeZone: resolveTimeZone(r.branch.timezone),
         validationStatus: r.validationStatus,
         confidenceScore: r.confidenceScore ?? undefined,
         isManual: r.isManual,

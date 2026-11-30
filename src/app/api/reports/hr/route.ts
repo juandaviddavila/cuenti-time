@@ -1,10 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
-import { startOfMonth, endOfMonth } from "date-fns";
 import { z } from "zod";
 import { requireSession } from "@/lib/server-auth";
 import { loadHrEvaluations } from "@/lib/hr/load-hr-evaluations";
 import type { HrReportKind } from "@/lib/hr/day-evaluation";
-import { parseLocalDateParam } from "@/lib/hr/local-date";
+import { monthReportRange } from "@/lib/hr/report-range";
 
 const reportSchema = z.enum([
   "absences",
@@ -39,18 +38,18 @@ export async function GET(request: NextRequest) {
   }
   const report = reportParsed.data as HrReportKind;
 
-  const now = new Date();
-  const fromParam = searchParams.get("from");
-  const toParam = searchParams.get("to");
-  const from = fromParam ? parseLocalDateParam(fromParam) : startOfMonth(now);
-  const to = toParam ? parseLocalDateParam(toParam) : endOfMonth(now);
-
-  if (Number.isNaN(from.getTime()) || Number.isNaN(to.getTime())) {
-    return NextResponse.json({ error: "Fechas inválidas" }, { status: 400 });
-  }
-  if (from > to) {
+  const requested = monthReportRange(
+    searchParams.get("from"),
+    searchParams.get("to")
+  );
+  if ("error" in requested) {
     return NextResponse.json(
-      { error: "La fecha inicial no puede ser mayor que la final" },
+      {
+        error:
+          requested.error === "invalid"
+            ? "Fechas inválidas"
+            : "La fecha inicial no puede ser mayor que la final",
+      },
       { status: 400 }
     );
   }
@@ -76,8 +75,7 @@ export async function GET(request: NextRequest) {
 
   try {
     const result = await loadHrEvaluations(session, {
-      from,
-      to,
+      range: requested.range,
       branchId: searchParams.get("branchId") ?? undefined,
       employeeIds: employeeIds.length > 0 ? employeeIds : undefined,
       positionIds: positionIds.length > 0 ? positionIds : undefined,

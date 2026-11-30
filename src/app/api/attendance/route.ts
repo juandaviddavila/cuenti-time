@@ -1,6 +1,15 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
-import { startOfDay, endOfDay, differenceInMinutes } from "date-fns";
+import { differenceInMinutes } from "date-fns";
+import {
+  DEFAULT_TIMEZONE,
+  parseDateParam,
+  resolveTimeZone,
+  todayDateKey,
+  zonedDateRange,
+  zonedDayRange,
+} from "@/lib/timezone";
+import { recordedAtByBranch } from "@/lib/branch-day-filter";
 import { prisma } from "@/lib/prisma";
 import { requireSession, userBypassesGeofence } from "@/lib/server-auth";
 import { createAuditLog } from "@/lib/audit";
@@ -90,6 +99,7 @@ export async function POST(request: NextRequest) {
       latitude: true,
       longitude: true,
       radiusMeters: true,
+      timezone: true,
     },
   });
 
@@ -141,8 +151,12 @@ export async function POST(request: NextRequest) {
   try {
     const result = await prisma.$transaction(async (tx) => {
       const today = new Date();
-      const todayStart = startOfDay(today);
-      const todayEnd = endOfDay(today);
+      // "Hoy" es el día de la sucursal donde se marca.
+      const timeZone = resolveTimeZone(branch.timezone);
+      const { start: todayStart, end: todayEnd } = zonedDayRange(
+        todayDateKey(timeZone, today),
+        timeZone
+      );
 
       const lastRecord = await tx.attendanceRecord.findFirst({
         where: { employeeId, recordedAt: { gte: todayStart, lte: todayEnd } },
@@ -255,11 +269,21 @@ export async function GET(request: NextRequest) {
   const companyId =
     session.role === "SAAS_SUPER_ADMIN" ? undefined : session.companyId ? BigInt(session.companyId) : undefined;
 
-  const dateFilter = date
-    ? {
-        gte: startOfDay(new Date(date)),
-        lte: endOfDay(new Date(date)),
-      }
+  const day = date ? parseDateParam(date, DEFAULT_TIMEZONE) : undefined;
+  if (day === null) {
+    return NextResponse.json({ error: "Fecha inválida" }, { status: 400 });
+  }
+  const dayClauses = day
+    ? recordedAtByBranch(
+        await prisma.branch.findMany({
+          where: {
+            ...(companyId ? { companyId } : {}),
+            ...(branchId ? { id: branchIdBigInt } : {}),
+          },
+          select: { id: true, timezone: true },
+        }),
+        (zone) => zonedDateRange(day, day, zone)
+      )
     : undefined;
 
   const [records, total] = await prisma.$transaction([
@@ -268,7 +292,7 @@ export async function GET(request: NextRequest) {
         ...(companyId ? { companyId } : {}),
         ...(employeeId ? { employeeId: employeeIdBigInt } : {}),
         ...(branchId ? { branchId: branchIdBigInt } : {}),
-        ...(dateFilter ? { recordedAt: dateFilter } : {}),
+        ...(dayClauses ? { OR: dayClauses } : {}),
       },
       orderBy: { recordedAt: "desc" },
       skip: (page - 1) * pageSize,
@@ -283,7 +307,7 @@ export async function GET(request: NextRequest) {
         ...(companyId ? { companyId } : {}),
         ...(employeeId ? { employeeId: employeeIdBigInt } : {}),
         ...(branchId ? { branchId: branchIdBigInt } : {}),
-        ...(dateFilter ? { recordedAt: dateFilter } : {}),
+        ...(dayClauses ? { OR: dayClauses } : {}),
       },
     }),
   ]);

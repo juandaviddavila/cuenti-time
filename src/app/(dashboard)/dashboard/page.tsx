@@ -3,10 +3,21 @@ import { prisma } from "@/lib/prisma";
 import { getServerSession, getCompanyFilter } from "@/lib/server-auth";
 import { getPostLoginPath } from "@/lib/post-login-path";
 import { DashboardClient } from "./dashboard-client";
-import { subDays, startOfDay, endOfDay, format } from "date-fns";
+import { format } from "date-fns";
 import { es } from "date-fns/locale";
 import { loadHrEvaluations } from "@/lib/hr/load-hr-evaluations";
 import { serializeRecords } from "@/lib/bigint";
+import {
+  addDaysToDateKey,
+  resolveTimeZone,
+  todayDateKey,
+  zonedDateRange,
+} from "@/lib/timezone";
+import {
+  branchDayClauses,
+  recordedAtByBranch,
+  referenceTimeZone,
+} from "@/lib/branch-day-filter";
 
 export default async function DashboardPage() {
   // ── Auth guard ─────────────────────────────────────────────────────────────
@@ -19,9 +30,29 @@ export default async function DashboardPage() {
   }
 
   const companyFilter = getCompanyFilter(session);
-  const today = new Date();
-  const todayStart = startOfDay(today);
-  const todayEnd = endOfDay(today);
+  const now = new Date();
+  const branchZones = await prisma.branch.findMany({
+    where: companyFilter,
+    select: { id: true, timezone: true },
+  });
+  const timeZone = referenceTimeZone(branchZones.map((b) => b.timezone));
+  // "Hoy" y cada día de la semana se resuelven en la zona de cada sucursal.
+  const dayRange = (daysAgo: number) => (zone: string) => {
+    const day = addDaysToDateKey(todayDateKey(zone, now), -daysAgo);
+    return zonedDateRange(day, day, zone);
+  };
+  const todayRecords = recordedAtByBranch(branchZones, dayRange(0));
+  const todayClauses = branchDayClauses(branchZones, dayRange(0));
+  const todayLogs = [
+    ...todayClauses.map(({ branchId, range }) => ({
+      ...(branchId ? { branchId } : {}),
+      createdAt: range,
+    })),
+    // Intentos sin sucursal: día de la zona de referencia.
+    ...(todayClauses.length > 1
+      ? [{ branchId: null, createdAt: dayRange(0)(timeZone) }]
+      : []),
+  ];
 
   // ── Core counts (scoped to company) ───────────────────────────────────────
   const [
@@ -46,21 +77,21 @@ export default async function DashboardPage() {
       where: {
         ...companyFilter,
         type: "CHECK_IN",
-        recordedAt: { gte: todayStart, lte: todayEnd },
+        OR: todayRecords,
       },
     }),
     prisma.attendanceRecord.count({
       where: {
         ...companyFilter,
         type: "CHECK_OUT",
-        recordedAt: { gte: todayStart, lte: todayEnd },
+        OR: todayRecords,
       },
     }),
     prisma.faceValidationLog.count({
       where: {
         ...companyFilter,
         result: { in: ["FAILED", "LIVENESS_FAILED", "SPOOFING_DETECTED"] },
-        createdAt: { gte: todayStart, lte: todayEnd },
+        OR: todayLogs,
       },
     }),
     prisma.attendanceRecord.findMany({
@@ -69,6 +100,7 @@ export default async function DashboardPage() {
       orderBy: { recordedAt: "desc" },
       include: {
         employee: { select: { fullName: true, photo: true, position: { select: { name: true } } } },
+        branch: { select: { timezone: true } },
       },
     }),
   ]);
@@ -76,17 +108,21 @@ export default async function DashboardPage() {
   // ── Weekly data — one query with N parallel count calls (still parallel) ──
   const weeklyData = await Promise.all(
     Array.from({ length: 7 }, (_, i) => {
-      const d = subDays(today, 6 - i);
+      const daysAgo = 6 - i;
+      // Mediodía local: la etiqueta del día no depende de la zona del proceso.
+      const labelDate = new Date(
+        `${addDaysToDateKey(todayDateKey(timeZone, now), -daysAgo)}T12:00:00`
+      );
       return prisma.attendanceRecord
         .count({
           where: {
             ...companyFilter,
             type: "CHECK_IN",
-            recordedAt: { gte: startOfDay(d), lte: endOfDay(d) },
+            OR: recordedAtByBranch(branchZones, dayRange(daysAgo)),
           },
         })
         .then((count) => ({
-          day: format(d, "EEE", { locale: es }),
+          day: format(labelDate, "EEE", { locale: es }),
           entradas: count,
         }));
     })
@@ -96,7 +132,7 @@ export default async function DashboardPage() {
   const todayCheckIns = await prisma.attendanceRecord.findMany({
     where: {
       ...companyFilter,
-      recordedAt: { gte: todayStart, lte: todayEnd },
+      OR: todayRecords,
     },
     select: { employeeId: true, type: true, recordedAt: true },
     orderBy: { recordedAt: "asc" },
@@ -113,8 +149,10 @@ export default async function DashboardPage() {
 
   // ── Tardanzas / ausencias reales (mismo motor RR.HH. que /reports) ─────────
   const hrToday = await loadHrEvaluations(session, {
-    from: todayStart,
-    to: todayStart,
+    range: (zone) => {
+      const day = todayDateKey(zone, now);
+      return { from: day, to: day };
+    },
     report: "daily",
   });
   const workDayEvals = hrToday.evaluations.filter((r) => r.isWorkDay);
@@ -184,11 +222,13 @@ export default async function DashboardPage() {
         position: r.employee.position?.name ?? null,
         type: r.type,
         recordedAt: r.recordedAt.toISOString(),
+        timeZone: resolveTimeZone(r.branch.timezone),
         validationStatus: r.validationStatus,
         confidenceScore: r.confidenceScore,
       })))}
       dailyQuickReport={dailyQuickReport}
       userRole={session.role}
+      timeZone={timeZone}
     />
   );
 }

@@ -10,7 +10,6 @@ import {
   FileText,
   Loader2,
 } from "lucide-react";
-import { format, startOfMonth, subDays } from "date-fns";
 import * as XLSX from "xlsx";
 import jsPDF from "jspdf";
 import autoTable from "jspdf-autotable";
@@ -47,6 +46,8 @@ import {
 import { cn } from "@/lib/utils";
 import type { DayOutcome, HrReportKind } from "@/lib/hr/day-evaluation";
 import { DAY_OUTCOME_LABELS } from "@/lib/hr/day-evaluation";
+import { addDaysToDateKey, monthRange, todayDateKey } from "@/lib/timezone";
+import { referenceTimeZone } from "@/lib/branch-day-filter";
 import {
   EMPTY_REPORT_MESSAGES,
   getReportBySlug,
@@ -82,6 +83,7 @@ interface FilterOption {
   fullName?: string;
   branchId?: string;
   positionId?: string;
+  timeZone?: string;
 }
 
 interface DayRow {
@@ -198,20 +200,16 @@ export function ReportViewer(props: ReportViewerProps) {
   return <ReportViewerBody {...props} report={report} />;
 }
 
-function todayDateKey(): string {
-  return format(new Date(), "yyyy-MM-dd");
-}
-
 /** No permitir fechas futuras en el rango de informes. */
-function clampToToday(dateStr: string): string {
+function clampToDate(dateStr: string, max: string): string {
   if (!dateStr) return dateStr;
-  const max = todayDateKey();
   return dateStr > max ? max : dateStr;
 }
 
-function defaultRangeForKind(kind: HrReportKind): { from: string; to: string } {
-  const today = new Date();
-  const todayStr = format(today, "yyyy-MM-dd");
+function defaultRangeForKind(
+  kind: HrReportKind,
+  today: string
+): { from: string; to: string } {
   // Informes operativos día a día: mismo rango que el diario (hoy).
   // Resúmenes: mes calendario hasta hoy.
   if (
@@ -221,12 +219,9 @@ function defaultRangeForKind(kind: HrReportKind): { from: string; to: string } {
     kind === "early_leaves" ||
     kind === "open_days"
   ) {
-    return { from: todayStr, to: todayStr };
+    return { from: today, to: today };
   }
-  return {
-    from: format(startOfMonth(today), "yyyy-MM-dd"),
-    to: todayStr,
-  };
+  return { from: monthRange(today).from, to: today };
 }
 
 function ReportViewerBody({
@@ -289,12 +284,18 @@ function ReportViewerBody({
     setEmployeeIds((prev) => prev.filter((id) => allowed.has(id)));
   }, [filteredEmployees]);
 
+  // "Hoy" según la zona de la sucursal elegida (o la común a todas).
+  const allBranchesZone = referenceTimeZone(branches.map((b) => b.timeZone));
+  const timeZone =
+    branches.find((b) => b.id === branchId)?.timeZone ?? allBranchesZone;
+  const today = todayDateKey(timeZone);
+
   useEffect(() => {
-    const range = defaultRangeForKind(kind);
+    const range = defaultRangeForKind(kind, todayDateKey(allBranchesZone));
     setFrom(range.from);
     setTo(range.to);
     setRangeReady(true);
-  }, [kind]);
+  }, [kind, allBranchesZone]);
 
   const loadReport = useCallback(async () => {
     if (!from || !to) return;
@@ -363,10 +364,8 @@ function ReportViewerBody({
   }, [rangeReady, loadReport]);
 
   function setQuickRange(days: number) {
-    const end = new Date();
-    const start = subDays(end, days - 1);
-    setFrom(format(start, "yyyy-MM-dd"));
-    setTo(todayDateKey());
+    setFrom(addDaysToDateKey(today, -(days - 1)));
+    setTo(today);
   }
 
   function exportExcel() {
@@ -607,9 +606,8 @@ function ReportViewerBody({
               variant="outline"
               size="sm"
               onClick={() => {
-                const now = new Date();
-                setFrom(format(startOfMonth(now), "yyyy-MM-dd"));
-                setTo(todayDateKey());
+                setFrom(monthRange(today).from);
+                setTo(today);
               }}
             >
               Este mes
@@ -622,8 +620,8 @@ function ReportViewerBody({
                 id="from"
                 type="date"
                 value={from}
-                max={todayDateKey()}
-                onChange={(e) => setFrom(clampToToday(e.target.value))}
+                max={today}
+                onChange={(e) => setFrom(clampToDate(e.target.value, today))}
               />
             </div>
             <div className="space-y-1.5">
@@ -632,8 +630,8 @@ function ReportViewerBody({
                 id="to"
                 type="date"
                 value={to}
-                max={todayDateKey()}
-                onChange={(e) => setTo(clampToToday(e.target.value))}
+                max={today}
+                onChange={(e) => setTo(clampToDate(e.target.value, today))}
               />
             </div>
             <div className="space-y-1.5">

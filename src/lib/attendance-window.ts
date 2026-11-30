@@ -1,3 +1,4 @@
+import { dateKeyInZone } from "@/lib/timezone";
 import { type AttendanceRecord, type AttendanceType } from "@/types/attendance";
 
 export interface AttendanceWindowDecision {
@@ -11,13 +12,9 @@ export interface AttendanceWindowError {
 
 export type AttendanceWindowResult = AttendanceWindowDecision | AttendanceWindowError;
 
-function isToday(recordedAt: string): boolean {
-  const date = new Date(recordedAt);
-  const now = new Date();
+function isToday(recordedAt: string, timeZone: string, now: Date): boolean {
   return (
-    date.getFullYear() === now.getFullYear() &&
-    date.getMonth() === now.getMonth() &&
-    date.getDate() === now.getDate()
+    dateKeyInZone(new Date(recordedAt), timeZone) === dateKeyInZone(now, timeZone)
   );
 }
 
@@ -32,14 +29,17 @@ function formatWaitMessage(kind: "Entrada" | "Salida", remainingMinutes: number)
 
 export function decideAttendanceMarkType(
   lastRecord: Pick<AttendanceRecord, "type" | "recordedAt"> | null,
-  windowMinutes: number
+  windowMinutes: number,
+  /** Zone of the branch where the mark is being made. */
+  timeZone: string,
+  now: Date = new Date()
 ): AttendanceWindowResult {
-  if (!lastRecord || !isToday(lastRecord.recordedAt)) {
+  if (!lastRecord || !isToday(lastRecord.recordedAt, timeZone, now)) {
     return { type: "CHECK_IN" };
   }
 
   const minutesSince =
-    (Date.now() - new Date(lastRecord.recordedAt).getTime()) / 60000;
+    (now.getTime() - new Date(lastRecord.recordedAt).getTime()) / 60000;
 
   if (lastRecord.type === "CHECK_IN") {
     if (minutesSince < windowMinutes) {

@@ -14,6 +14,8 @@ export interface Branch {
   longitude?: number;
   googlePlaceId?: string;
   radiusMeters?: number;
+  /** IANA time zone name. */
+  timezone?: string;
   _count?: {
     employees: number;
   };
@@ -33,6 +35,7 @@ export interface CreateBranchRequest {
   longitude?: number;
   googlePlaceId?: string;
   radiusMeters?: number;
+  timezone?: string;
 }
 
 export type UpdateBranchRequest = Partial<CreateBranchRequest> & {

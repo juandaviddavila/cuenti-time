@@ -58,6 +58,8 @@ interface RecentAttendance {
   position: string | null;
   type: "CHECK_IN" | "CHECK_OUT";
   recordedAt: string;
+  /** Zona de la sucursal donde se marcó. */
+  timeZone: string;
   validationStatus: string;
   confidenceScore: number | null;
 }
@@ -93,6 +95,8 @@ interface Props {
   recentAttendance: RecentAttendance[];
   dailyQuickReport: DailyQuickReport;
   userRole: string;
+  /** Zona de referencia para la fecha del encabezado. */
+  timeZone: string;
 }
 
 const OUTCOME_VARIANT: Record<
@@ -199,6 +203,7 @@ export function DashboardClient({
   recentAttendance,
   dailyQuickReport,
   userRole,
+  timeZone,
 }: Props) {
   const statCards =
     userRole === "SAAS_SUPER_ADMIN"
@@ -228,6 +233,7 @@ export function DashboardClient({
             day: "numeric",
             month: "long",
             year: "numeric",
+            timeZone,
           })}
         </p>
       </div>
@@ -534,7 +540,7 @@ export function DashboardClient({
                       {record.type === "CHECK_IN" ? "Entrada" : "Salida"}
                     </Badge>
                     <span className="text-xs text-muted-foreground">
-                      {formatTime(record.recordedAt)}
+                      {formatTime(record.recordedAt, record.timeZone)}
                     </span>
                   </div>
                 </div>

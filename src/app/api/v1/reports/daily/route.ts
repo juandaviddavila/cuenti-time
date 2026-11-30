@@ -1,11 +1,16 @@
 import { NextRequest, NextResponse } from "next/server";
-import { startOfDay, endOfDay, format } from "date-fns";
 import {
   isApiTokenContext,
   requireApiToken,
 } from "@/lib/api-token-auth";
 import { prisma } from "@/lib/prisma";
-import { parseLocalDateParam } from "@/lib/hr/local-date";
+import {
+  DEFAULT_TIMEZONE,
+  parseDateParam,
+  todayDateKey,
+  zonedDateRange,
+} from "@/lib/timezone";
+import { recordedAtByBranch, referenceTimeZone } from "@/lib/branch-day-filter";
 import { stringToBigint } from "@/lib/bigint";
 
 export async function GET(request: NextRequest) {
@@ -13,8 +18,19 @@ export async function GET(request: NextRequest) {
   if (!isApiTokenContext(auth)) return auth;
 
   const { searchParams } = new URL(request.url);
-  const dateParam = searchParams.get("date") ?? format(new Date(), "yyyy-MM-dd");
-  const date = parseLocalDateParam(dateParam);
+  const dateParam = searchParams.get("date");
+  const requestedDay = dateParam
+    ? parseDateParam(dateParam, DEFAULT_TIMEZONE)
+    : null;
+  if (dateParam && !requestedDay) {
+    return NextResponse.json({ error: "Fecha inválida" }, { status: 400 });
+  }
+  const now = new Date();
+
+  const branches = await prisma.branch.findMany({
+    where: { companyId: stringToBigint(auth.companyId) },
+    select: { id: true, timezone: true },
+  });
 
   const [employees, records] = await Promise.all([
     prisma.employee.findMany({
@@ -23,7 +39,11 @@ export async function GET(request: NextRequest) {
     }),
     prisma.attendanceRecord.findMany({
       where: { companyId: stringToBigint(auth.companyId),
-        recordedAt: { gte: startOfDay(date), lte: endOfDay(date) },
+        // Sin `date`, "hoy" se resuelve en la zona de cada sucursal.
+        OR: recordedAtByBranch(branches, (zone) => {
+          const day = requestedDay ?? todayDateKey(zone, now);
+          return zonedDateRange(day, day, zone);
+        }),
       },
       orderBy: { recordedAt: "asc" },
       select: {
@@ -42,7 +62,9 @@ export async function GET(request: NextRequest) {
   const exits = records.filter((r) => r.type === "CHECK_OUT").length;
 
   return NextResponse.json({
-    date: dateParam,
+    date:
+      dateParam ??
+      todayDateKey(referenceTimeZone(branches.map((b) => b.timezone)), now),
     companyId: auth.companyId,
     summary: {
       totalEmployees: employees.length,

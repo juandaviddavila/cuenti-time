@@ -3,9 +3,46 @@ import {
   isApiTokenContext,
   requireApiToken,
 } from "@/lib/api-token-auth";
+import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
-import { parseLocalDateParam } from "@/lib/hr/local-date";
+import {
+  DEFAULT_TIMEZONE,
+  calendarDateKey,
+  calendarQueryRange,
+  parseDateParam,
+  resolveTimeZone,
+} from "@/lib/timezone";
 import { stringToBigint } from "@/lib/bigint";
+
+/** Assignments whose calendar dates cover `day` in the employee's branch zone. */
+async function assignmentIdsOnDay(
+  where: Prisma.EmployeeShiftWhereInput,
+  day: string
+): Promise<bigint[]> {
+  const range = calendarQueryRange(day, day);
+  const rows = await prisma.employeeShift.findMany({
+    where: {
+      ...where,
+      startDate: { lte: range.lte },
+      OR: [{ endDate: null }, { endDate: { gte: range.gte } }],
+    },
+    select: {
+      id: true,
+      startDate: true,
+      endDate: true,
+      employee: { select: { branch: { select: { timezone: true } } } },
+    },
+  });
+  return rows
+    .filter((row) => {
+      const zone = resolveTimeZone(row.employee.branch.timezone);
+      return (
+        calendarDateKey(row.startDate, zone) <= day &&
+        (!row.endDate || calendarDateKey(row.endDate, zone) >= day)
+      );
+    })
+    .map((row) => row.id);
+}
 
 export async function GET(request: NextRequest) {
   const auth = await requireApiToken(request, "read");
@@ -38,21 +75,21 @@ export async function GET(request: NextRequest) {
     }
   }
 
-  const day = onDate ? parseLocalDateParam(onDate) : undefined;
+  const day = onDate ? parseDateParam(onDate, DEFAULT_TIMEZONE) : undefined;
+  if (day === null) {
+    return NextResponse.json({ error: "Fecha inválida" }, { status: 400 });
+  }
 
   // Aislamiento: solo asignaciones de empleados de la empresa del token.
+  const where = {
+    employee: { companyId: stringToBigint(auth.companyId) },
+    ...(employeeId ? { employeeId: employeeIdBigInt } : {}),
+    ...(shiftId ? { shiftId: stringToBigint(shiftId) } : {}),
+  };
+  const dayIds = day ? await assignmentIdsOnDay(where, day) : undefined;
+
   const assignments = await prisma.employeeShift.findMany({
-    where: {
-      employee: { companyId: stringToBigint(auth.companyId) },
-      ...(employeeId ? { employeeId: employeeIdBigInt } : {}),
-      ...(shiftId ? { shiftId: stringToBigint(shiftId) } : {}),
-      ...(day
-        ? {
-            startDate: { lte: day },
-            OR: [{ endDate: null }, { endDate: { gte: day } }],
-          }
-        : {}),
-    },
+    where: { ...where, ...(dayIds ? { id: { in: dayIds } } : {}) },
     include: {
       employee: { select: { id: true, fullName: true } },
       shift: { select: { id: true, name: true } },

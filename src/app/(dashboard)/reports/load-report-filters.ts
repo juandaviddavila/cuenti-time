@@ -1,6 +1,7 @@
 import { prisma } from "@/lib/prisma";
 import { getCompanyFilter, type ServerSession } from "@/lib/server-auth";
 import { stringToBigint, bigintToString } from "@/lib/bigint";
+import { resolveTimeZone } from "@/lib/timezone";
 
 export interface ReportFilterOption {
   id: string;
@@ -8,6 +9,7 @@ export interface ReportFilterOption {
   fullName?: string;
   branchId?: string;
   positionId?: string;
+  timeZone?: string;
 }
 
 export async function loadReportPageFilters(session: ServerSession): Promise<{
@@ -35,7 +37,7 @@ export async function loadReportPageFilters(session: ServerSession): Promise<{
         status: "ACTIVE",
         ...(forcedBranchId ? { id: stringToBigint(forcedBranchId) } : {}),
       },
-      select: { id: true, name: true },
+      select: { id: true, name: true, timezone: true },
       orderBy: { name: "asc" },
     }),
     prisma.employee.findMany({
@@ -61,7 +63,11 @@ export async function loadReportPageFilters(session: ServerSession): Promise<{
 
   return {
     forcedBranchId,
-    branches: branches.map((b) => ({ id: bigintToString(b.id), name: b.name })),
+    branches: branches.map((b) => ({
+      id: bigintToString(b.id),
+      name: b.name,
+      timeZone: resolveTimeZone(b.timezone),
+    })),
     employees: employees.map((e) => ({
       id: bigintToString(e.id),
       fullName: e.fullName,

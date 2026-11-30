@@ -10,6 +10,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Button } from "@/components/ui/button";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { cn, formatTime, getInitials } from "@/lib/utils";
+import { resolveTimeZone } from "@/lib/timezone";
 import {
   loadModels,
   detectFaceConsensus,
@@ -39,6 +40,7 @@ interface BranchOption {
   id: string;
   name: string;
   duplicateWindowMinutes: number;
+  timezone: string;
 }
 interface RegisteredEmp {
   employeeId: string;
@@ -350,7 +352,11 @@ export default function KioskPage() {
       // GPS en paralelo con la última marcación: no sumar su latencia al flujo.
       const locationPromise = getBrowserLocationIfMobile();
       const lastRecord = await fetchLastAttendanceRecord(employeeId);
-      const decision = decideAttendanceMarkType(lastRecord, windowMinutes);
+      const decision = decideAttendanceMarkType(
+        lastRecord,
+        windowMinutes,
+        resolveTimeZone(branch?.timezone)
+      );
 
       if ("error" in decision) {
         throw new Error(decision.error);
@@ -561,7 +567,10 @@ export default function KioskPage() {
               </h2>
               <p className="text-white text-xl mt-2 font-semibold">{result.employee.fullName}</p>
               {result.employee.position && <p className="text-white/60 text-sm">{result.employee.position}</p>}
-              <p className="text-4xl font-bold text-white mt-4">{formatTime(result.time)}</p>
+              <p className="text-4xl font-bold text-white mt-4">{formatTime(
+                result.time,
+                resolveTimeZone(branches.find((b) => b.id === branchId)?.timezone)
+              )}</p>
 
               <div className="flex items-center justify-center gap-2 mt-3">
                 <CheckCircle2 className="w-5 h-5 text-green-400" />

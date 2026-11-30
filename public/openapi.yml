@@ -22,6 +22,26 @@ components:
       type: object
       properties:
         error: { type: string }
+    Branch:
+      type: object
+      properties:
+        id: { type: string }
+        name: { type: string }
+        code: { type: string }
+        address: { type: string, nullable: true }
+        city: { type: string, nullable: true }
+        countryCode: { type: string, nullable: true }
+        phone: { type: string, nullable: true }
+        status: { type: string, enum: [ACTIVE, INACTIVE] }
+        duplicateWindowMinutes: { type: number }
+        latitude: { type: number, nullable: true }
+        longitude: { type: number, nullable: true }
+        radiusMeters: { type: integer }
+        timezone:
+          type: string
+          description: Zona horaria IANA de la sucursal. Define turnos, informes y filtros por día.
+          default: America/Bogota
+          example: America/Bogota
 security:
   - bearerAuth: []
 paths:
@@ -191,7 +211,16 @@ paths:
           in: query
           schema: { type: string, enum: [ACTIVE, INACTIVE], default: ACTIVE }
       responses:
-        "200": { description: Lista de sucursales }
+        "200":
+          description: Lista de sucursales
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: "#/components/schemas/Branch" }
   /reports/daily:
     get:
       summary: Reporte diario simple

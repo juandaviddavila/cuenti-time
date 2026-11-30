@@ -1,5 +1,5 @@
 import { evaluatePeriod, type EmployeeDayContext } from "@/lib/hr/day-evaluation";
-import { localDateKey } from "@/lib/hr/local-date";
+import { addDaysToDateKey, weekdayKey, zonedDateTimeToUtc } from "@/lib/timezone";
 
 const EMPLOYEES = 500;
 const DAYS = 90;
@@ -16,29 +16,21 @@ function buildEmployees(count: number): EmployeeDayContext[] {
   }));
 }
 
-function buildDays(count: number): Date[] {
-  const days: Date[] = [];
-  const start = new Date(2026, 0, 1);
-  for (let i = 0; i < count; i++) {
-    const d = new Date(start);
-    d.setDate(d.getDate() + i);
-    days.push(d);
-  }
-  return days;
+function buildDays(count: number): string[] {
+  return Array.from({ length: count }, (_, i) => addDaysToDateKey("2026-01-01", i));
 }
 
-function buildRecords(employees: EmployeeDayContext[], days: Date[]) {
+function buildRecords(employees: EmployeeDayContext[], days: string[]) {
   const records: { employeeId: string; type: "CHECK_IN" | "CHECK_OUT"; recordedAt: Date }[] = [];
   for (const emp of employees) {
     for (const day of days) {
-      const isWeekend = day.getDay() === 0 || day.getDay() === 6;
+      const weekday = weekdayKey(day);
+      const isWeekend = weekday === "saturday" || weekday === "sunday";
       if (isWeekend) continue;
 
       const late = Math.random() < 0.1 ? 15 : 0;
-      const checkIn = new Date(day);
-      checkIn.setHours(8, late, 0, 0);
-      const checkOut = new Date(day);
-      checkOut.setHours(17, 0, 0, 0);
+      const checkIn = zonedDateTimeToUtc(day, `08:${late || "00"}`, "America/Bogota");
+      const checkOut = zonedDateTimeToUtc(day, "17:00", "America/Bogota");
 
       records.push({ employeeId: emp.id, type: "CHECK_IN", recordedAt: checkIn });
       records.push({ employeeId: emp.id, type: "CHECK_OUT", recordedAt: checkOut });

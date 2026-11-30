@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
-import { startOfDay, endOfDay } from "date-fns";
+import { DEFAULT_TIMEZONE, parseDateParam } from "@/lib/timezone";
+import { incidentIdsOnDays } from "@/lib/incident-date-filter";
 import { prisma } from "@/lib/prisma";
 import { requireSession, getCompanyFilter } from "@/lib/server-auth";
 import { createAuditLog } from "@/lib/audit";
@@ -31,18 +32,20 @@ export async function GET(request: NextRequest) {
   const branchIdBigInt = branchId ? stringToBigint(branchId) : undefined;
   const date = searchParams.get("date");
 
-  const dateFilter = date
-    ? { gte: startOfDay(new Date(date)), lte: endOfDay(new Date(date)) }
-    : undefined;
+  const day = date ? parseDateParam(date, DEFAULT_TIMEZONE) : undefined;
+  if (day === null) {
+    return NextResponse.json({ error: "Fecha inválida" }, { status: 400 });
+  }
 
   try {
+    const where = {
+      ...companyFilter,
+      ...(employeeId ? { employeeId: employeeIdBigInt } : {}),
+      ...(branchId ? { branchId: branchIdBigInt } : {}),
+    };
+    const dayIds = day ? await incidentIdsOnDays(where, day, day) : undefined;
     const incidents = await prisma.incident.findMany({
-      where: {
-        ...companyFilter,
-        ...(employeeId ? { employeeId: employeeIdBigInt } : {}),
-        ...(branchId ? { branchId: branchIdBigInt } : {}),
-        ...(dateFilter ? { date: dateFilter } : {}),
-      },
+      where: { ...where, ...(dayIds ? { id: { in: dayIds } } : {}) },
       orderBy: { date: "desc" },
       include: {
         employee: { select: { id: true, fullName: true } },

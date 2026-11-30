@@ -35,6 +35,7 @@ import {
   decideAttendanceMarkType,
   fetchLastAttendanceRecord,
 } from "@/lib/attendance-window";
+import { resolveTimeZone } from "@/lib/timezone";
 import { getBrowserLocationIfMobile, getClientDeviceClass } from "@/lib/browser-location";
 
 interface EmployeeMini {
@@ -62,6 +63,7 @@ interface BranchMini {
   id: string;
   name: string;
   duplicateWindowMinutes: number;
+  timezone: string;
 }
 
 interface FaceSearchMatch {
@@ -428,7 +430,11 @@ function FacialRegistrationContent() {
     // GPS en paralelo con la última marcación: no sumar su latencia al flujo.
     const locationPromise = getBrowserLocationIfMobile();
     const lastRecord = await fetchLastAttendanceRecord(activeEmployee.id);
-    const decision = decideAttendanceMarkType(lastRecord, windowMinutes);
+    const decision = decideAttendanceMarkType(
+      lastRecord,
+      windowMinutes,
+      resolveTimeZone(branch?.timezone)
+    );
 
     if ("error" in decision) {
       throw new Error(decision.error);
@@ -781,7 +787,13 @@ function FacialRegistrationContent() {
             <p className="text-green-200 text-sm">{employee?.fullName}</p>
             {attendanceType && (
               <p className="text-green-100/70 text-xs">
-                {new Date().toLocaleTimeString("es-CO", { hour: "2-digit", minute: "2-digit" })}
+                {new Date().toLocaleTimeString("es-CO", {
+                  hour: "2-digit",
+                  minute: "2-digit",
+                  timeZone: resolveTimeZone(
+                    branchesRef.current.find((b) => b.id === employee?.branchId)?.timezone
+                  ),
+                })}
               </p>
             )}
             <p className="text-green-100/50 text-xs mt-1">

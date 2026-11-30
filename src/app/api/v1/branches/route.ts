@@ -29,6 +29,7 @@ export async function GET(request: NextRequest) {
       latitude: true,
       longitude: true,
       radiusMeters: true,
+      timezone: true,
     },
     orderBy: { name: "asc" },
   });

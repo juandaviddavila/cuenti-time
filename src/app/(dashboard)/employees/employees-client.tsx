@@ -30,7 +30,8 @@ import {
   isEmployeeSlotLimitError,
 } from "@/components/shared/upgrade-plan-dialog";
 import { getInitials } from "@/lib/utils";
-import { localDateKey, parseLocalDateParam } from "@/lib/hr/local-date";
+import { parseLocalDateParam } from "@/lib/hr/local-date";
+import { browserTimeZone, calendarDateKey } from "@/lib/timezone";
 import type { Position } from "@/types/position";
 import type { DocumentType } from "@/types/employee";
 import type { UserRole, Status } from "@/types/user";
@@ -575,12 +576,12 @@ export function EmployeesClient({ companyId, userRole, employees: initialEmploye
 }
 
 function toDateInputValue(iso: string): string {
-  // Clave de calendario local (evita desfase UTC → día anterior)
-  return localDateKey(new Date(iso));
+  // Día de calendario guardado (evita desfase UTC → día anterior)
+  return calendarDateKey(new Date(iso), browserTimeZone());
 }
 
 function formatAssignmentDate(iso: string): string {
-  const [y, m, d] = localDateKey(new Date(iso)).split("-");
+  const [y, m, d] = toDateInputValue(iso).split("-");
   return `${Number(d)}/${Number(m)}/${y}`;
 }
 

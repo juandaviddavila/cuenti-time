@@ -20,6 +20,8 @@ import { Form, FormControl, FormDescription, FormField, FormItem, FormLabel, For
 import type { UserRole, Status } from "@/types/user";
 import { getBrowserLocation } from "@/lib/browser-location";
 import { countryFlagEmoji, findCountry } from "@/lib/countries";
+import { DEFAULT_TIMEZONE, listTimeZoneOptions, resolveTimeZone } from "@/lib/timezone";
+import { timeZoneSchema } from "@/lib/schemas/timezone";
 import { CountryCombobox } from "@/components/shared/country-combobox";
 import type { BranchLocationValue } from "@/components/shared/branch-location-picker";
 
@@ -39,6 +41,7 @@ interface BranchRow {
   address?: string | null; city?: string | null; countryCode?: string | null; phone?: string | null;
   status: Status; employeeCount: number;
   duplicateWindowMinutes: number;
+  timezone: string;
   latitude?: number | null; longitude?: number | null; googlePlaceId?: string | null; radiusMeters: number;
   createdAt: string;
 }
@@ -57,6 +60,7 @@ const branchSchema = z.object({
   longitude: z.number().min(-180).max(180).optional(),
   googlePlaceId: z.string().max(255).optional(),
   radiusMeters: z.number().min(1).max(100000).optional(),
+  timezone: timeZoneSchema,
 });
 type BranchForm = z.infer<typeof branchSchema>;
 
@@ -94,6 +98,7 @@ export function BranchesClient({ userRole, companyId, companies, branches: initi
       address: "", city: "", countryCode: "CO", phone: "",
       duplicateWindowMinutes: 10,
       radiusMeters: 500,
+      timezone: DEFAULT_TIMEZONE,
     },
   });
 
@@ -122,6 +127,7 @@ export function BranchesClient({ userRole, companyId, companies, branches: initi
       longitude: undefined,
       googlePlaceId: "",
       radiusMeters: 500,
+      timezone: DEFAULT_TIMEZONE,
     });
     setDialogOpen(true);
   }
@@ -135,6 +141,7 @@ export function BranchesClient({ userRole, companyId, companies, branches: initi
       longitude: b.longitude ?? undefined,
       googlePlaceId: b.googlePlaceId ?? "",
       radiusMeters: b.radiusMeters ?? 500,
+      timezone: resolveTimeZone(b.timezone),
     });
     setDialogOpen(true);
   }
@@ -156,6 +163,7 @@ export function BranchesClient({ userRole, companyId, companies, branches: initi
         longitude: values.longitude,
         googlePlaceId: values.googlePlaceId || null,
         radiusMeters: values.radiusMeters ?? 500,
+        timezone: values.timezone,
         ...(editing ? {} : { companyId: values.companyId }),
       };
       const res = await fetch(url, {
@@ -198,6 +206,7 @@ export function BranchesClient({ userRole, companyId, companies, branches: initi
               employeeCount: 0,
               duplicateWindowMinutes: values.duplicateWindowMinutes ?? 10,
               radiusMeters: values.radiusMeters ?? 500,
+              timezone: values.timezone,
               createdAt: new Date().toISOString(),
             },
             companyName
@@ -236,6 +245,15 @@ export function BranchesClient({ userRole, companyId, companies, branches: initi
     form.setValue("longitude", Number(location.longitude.toFixed(6)), { shouldDirty: true });
     toast.success("Ubicación cargada");
   }
+
+  const storedTimeZone = editing?.timezone;
+  const timeZoneOptions = useMemo(
+    () =>
+      dialogOpen
+        ? listTimeZoneOptions(storedTimeZone ? [storedTimeZone] : [])
+        : [],
+    [dialogOpen, storedTimeZone]
+  );
 
   const watchedLatitude = form.watch("latitude");
   const watchedLongitude = form.watch("longitude");
@@ -431,6 +449,23 @@ export function BranchesClient({ userRole, companyId, companies, branches: initi
                   )} />
                 ))}
               </div>
+              <FormField control={form.control} name="timezone" render={({ field }) => (
+                <FormItem>
+                  <FormLabel>Zona horaria (GMT)</FormLabel>
+                  <FormDescription>
+                    Define las horas, tardanzas e informes de esta sucursal.
+                  </FormDescription>
+                  <Select onValueChange={field.onChange} value={field.value}>
+                    <FormControl><SelectTrigger><SelectValue /></SelectTrigger></FormControl>
+                    <SelectContent>
+                      {timeZoneOptions.map((zone) => (
+                        <SelectItem key={zone.value} value={zone.value}>{zone.label}</SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                  <FormMessage />
+                </FormItem>
+              )} />
               <FormField control={form.control} name="duplicateWindowMinutes" render={({ field }) => (
                 <FormItem>
                   <FormLabel>Ventana anti-doble tap (minutos)</FormLabel>

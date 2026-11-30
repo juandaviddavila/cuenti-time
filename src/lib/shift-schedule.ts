@@ -1,3 +1,5 @@
+import { calendarDateKey, weekdayKey, zonedDateTimeToUtc, dateKeyInZone } from "@/lib/timezone";
+
 const DAY_START_FIELDS = {
   monday: "mondayStart",
   tuesday: "tuesdayStart",
@@ -40,58 +42,51 @@ export interface ShiftScheduleLike {
 
 const TIME_RE = /^\d{2}:\d{2}$/;
 
-export function getDayKeyFromDate(date: Date): ShiftDayKey {
-  return date
-    .toLocaleDateString("en-US", { weekday: "long" })
-    .toLowerCase() as ShiftDayKey;
-}
-
 export function getShiftStartTime(
   shift: ShiftScheduleLike,
-  date: Date
+  dateKey: string
 ): string | null {
   if (shift.active === false) return null;
-  const dayKey = getDayKeyFromDate(date);
-  const field = DAY_START_FIELDS[dayKey];
+  const field = DAY_START_FIELDS[weekdayKey(dateKey)];
   const start = shift[field];
   return start && TIME_RE.test(start) ? start : null;
 }
 
 export function getShiftEndTime(
   shift: ShiftScheduleLike,
-  date: Date
+  dateKey: string
 ): string | null {
   if (shift.active === false) return null;
-  const dayKey = getDayKeyFromDate(date);
-  const field = DAY_END_FIELDS[dayKey];
+  const field = DAY_END_FIELDS[weekdayKey(dateKey)];
   const end = shift[field];
   return end && TIME_RE.test(end) ? end : null;
 }
 
-/** Combina fecha del día + "HH:mm" en un Date local. */
-export function combineDateAndTime(date: Date, time: string): Date {
-  const [hours, minutes] = time.split(":").map(Number);
-  const result = new Date(date);
-  result.setHours(hours, minutes, 0, 0);
-  return result;
+/** UTC instant of "HH:mm" on the zone day that contains `date`. */
+export function combineDateAndTime(date: Date, time: string, timeZone: string): Date {
+  return zonedDateTimeToUtc(dateKeyInZone(date, timeZone), time, timeZone);
 }
 
 export function isLateArrival(
   recordedAt: Date,
   scheduledStart: string,
-  toleranceMinutes: number
+  toleranceMinutes: number,
+  timeZone: string
 ): boolean {
-  return minutesLate(recordedAt, scheduledStart, toleranceMinutes) > 0;
+  return minutesLate(recordedAt, scheduledStart, toleranceMinutes, timeZone) > 0;
 }
 
 /** Minutos de atraso después de start + tolerancia. 0 si puntual o temprano. */
 export function minutesLate(
   recordedAt: Date,
   scheduledStart: string,
-  toleranceMinutes: number
+  toleranceMinutes: number,
+  timeZone: string
 ): number {
-  const deadline = combineDateAndTime(recordedAt, scheduledStart);
-  deadline.setMinutes(deadline.getMinutes() + toleranceMinutes);
+  const deadline = new Date(
+    combineDateAndTime(recordedAt, scheduledStart, timeZone).getTime() +
+      toleranceMinutes * 60_000
+  );
   if (recordedAt <= deadline) return 0;
   return Math.round((recordedAt.getTime() - deadline.getTime()) / 60_000);
 }
@@ -103,10 +98,13 @@ export function minutesLate(
 export function minutesEarlyLeave(
   recordedAt: Date,
   scheduledEnd: string,
-  toleranceMinutes = 0
+  toleranceMinutes: number,
+  timeZone: string
 ): number {
-  const earliestAllowed = combineDateAndTime(recordedAt, scheduledEnd);
-  earliestAllowed.setMinutes(earliestAllowed.getMinutes() - toleranceMinutes);
+  const earliestAllowed = new Date(
+    combineDateAndTime(recordedAt, scheduledEnd, timeZone).getTime() -
+      toleranceMinutes * 60_000
+  );
   if (recordedAt >= earliestAllowed) return 0;
   return Math.round(
     (earliestAllowed.getTime() - recordedAt.getTime()) / 60_000
@@ -125,23 +123,14 @@ export interface EmployeeShiftAssignment {
 export function pickActiveShiftForDate(
   assignments: EmployeeShiftAssignment[],
   employeeId: string,
-  date: Date
+  dateKey: string,
+  timeZone: string
 ): EmployeeShiftAssignment | null {
-  const day = new Date(date);
-  day.setHours(12, 0, 0, 0);
-
   const active = assignments
     .filter((a) => {
       if (a.employeeId !== employeeId) return false;
-      const start = new Date(a.startDate);
-      start.setHours(0, 0, 0, 0);
-      if (start > day) return false;
-      if (a.endDate) {
-        const end = new Date(a.endDate);
-        end.setHours(23, 59, 59, 999);
-        if (end < day) return false;
-      }
-      return true;
+      if (calendarDateKey(a.startDate, timeZone) > dateKey) return false;
+      return !a.endDate || calendarDateKey(a.endDate, timeZone) >= dateKey;
     })
     .sort((a, b) => b.startDate.getTime() - a.startDate.getTime());
 
@@ -157,4 +146,38 @@ export function pickActiveShift(
     .filter((a) => a.employeeId === employeeId)
     .sort((a, b) => b.startDate.getTime() - a.startDate.getTime());
   return active[0]?.shift ?? null;
+}
+
+/**
+ * Employees holding `shiftId` on at least one of their report days. Assignment
+ * dates are calendar dates, so they are compared as day keys in the employee's
+ * branch zone. Narrows the deliberately padded database query.
+ */
+export function employeesAssignedToShift(
+  assignments: ReadonlyArray<{
+    employeeId: string;
+    shiftId?: string;
+    startDate: Date;
+    endDate?: Date | null;
+  }>,
+  shiftId: string,
+  contextOf: (employeeId: string) => {
+    range: { from: string; to: string };
+    timeZone: string;
+  }
+): Set<string> {
+  const eligible = new Set<string>();
+  for (const assignment of assignments) {
+    if (assignment.shiftId !== shiftId) continue;
+    const { range, timeZone } = contextOf(assignment.employeeId);
+    if (calendarDateKey(assignment.startDate, timeZone) > range.to) continue;
+    if (
+      assignment.endDate &&
+      calendarDateKey(assignment.endDate, timeZone) < range.from
+    ) {
+      continue;
+    }
+    eligible.add(assignment.employeeId);
+  }
+  return eligible;
 }

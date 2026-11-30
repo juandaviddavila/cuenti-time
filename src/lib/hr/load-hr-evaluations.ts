@@ -1,4 +1,3 @@
-import { startOfDay, endOfDay, eachDayOfInterval } from "date-fns";
 import { prisma } from "@/lib/prisma";
 import { getCompanyFilter, type TenantSession } from "@/lib/tenant";
 import { bigintToString, stringToBigint } from "@/lib/bigint";
@@ -11,11 +10,29 @@ import {
   type HrReportKind,
   type NoveltyInput,
 } from "@/lib/hr/day-evaluation";
-import type { EmployeeShiftAssignment } from "@/lib/shift-schedule";
+import {
+  employeesAssignedToShift,
+  type EmployeeShiftAssignment,
+} from "@/lib/shift-schedule";
+import {
+  DEFAULT_TIMEZONE,
+  calendarQueryRange,
+  dateKeyRange,
+  resolveTimeZone,
+  zonedDayRange,
+} from "@/lib/timezone";
+
+export interface HrDateRange {
+  from: string;
+  to: string;
+}
 
 export interface HrQueryParams {
-  from: Date;
-  to: Date;
+  /**
+   * Calendar days (yyyy-MM-dd) to evaluate, resolved once per branch zone so
+   * relative ranges such as "today" follow each branch.
+   */
+  range: (timeZone: string) => HrDateRange;
   branchId?: string;
   /** @deprecated Prefer employeeIds */
   employeeId?: string;
@@ -53,15 +70,37 @@ export async function loadHrEvaluations(
   const supervisorBranchId = await resolveSupervisorBranchId(session);
   const branchId = supervisorBranchId ?? params.branchId;
 
-  const start = startOfDay(params.from);
-  const end = endOfDay(params.to);
-
   const filterEmployeeIds =
     params.employeeIds && params.employeeIds.length > 0
       ? params.employeeIds
       : params.employeeId
         ? [params.employeeId]
         : undefined;
+
+  const branches = await prisma.branch.findMany({
+    where: {
+      ...companyFilter,
+      ...(branchId ? { id: stringToBigint(branchId) } : {}),
+    },
+    select: { timezone: true },
+  });
+  const zones = Array.from(
+    new Set(branches.map((b) => resolveTimeZone(b.timezone)))
+  );
+  if (zones.length === 0) zones.push(DEFAULT_TIMEZONE);
+
+  const rangeByZone = new Map(zones.map((zone) => [zone, params.range(zone)]));
+  const ranges = Array.from(rangeByZone.values());
+  const fromKey = ranges.map((r) => r.from).sort()[0];
+  const toKey = ranges.map((r) => r.to).sort()[ranges.length - 1];
+  const instants = Array.from(rangeByZone.entries()).map(([zone, r]) => ({
+    start: zonedDayRange(r.from, zone).start.getTime(),
+    end: zonedDayRange(r.to, zone).end.getTime(),
+  }));
+  // Covers every branch's days; the engine groups marks by branch-local day.
+  const start = new Date(Math.min(...instants.map((i) => i.start)));
+  const end = new Date(Math.max(...instants.map((i) => i.end)));
+  const calendarRange = calendarQueryRange(fromKey, toKey);
 
   const employees = await prisma.employee.findMany({
     where: {
@@ -77,8 +116,8 @@ export async function loadHrEvaluations(
             shifts: {
               some: {
                 shiftId: stringToBigint(params.shiftId),
-                startDate: { lte: end },
-                OR: [{ endDate: null }, { endDate: { gte: start } }],
+                startDate: { lte: calendarRange.lte },
+                OR: [{ endDate: null }, { endDate: { gte: calendarRange.gte } }],
               },
             },
           }
@@ -90,7 +129,7 @@ export async function loadHrEvaluations(
       documentNumber: true,
       companyId: true,
       branchId: true,
-      branch: { select: { id: true, name: true } },
+      branch: { select: { id: true, name: true, timezone: true } },
       position: { select: { name: true } },
     },
     orderBy: { fullName: "asc" },
@@ -113,16 +152,13 @@ export async function loadHrEvaluations(
     employeeIds.length === 0
       ? Promise.resolve([])
       : prisma.incident.findMany({
-          // Rango ampliado ±1 día por posibles desfases UTC al guardar la fecha.
-          // El motor filtra por día local + alcance (empleado/turno/sucursal).
+          // Rango ampliado: las fechas de calendario se guardan con distintas
+          // horas. El motor filtra por día + alcance (empleado/turno/sucursal).
           where: {
             ...(companyFilter.companyId
               ? { companyId: companyFilter.companyId }
               : { companyId: { in: companyIds.length ? companyIds : [-1n] } }),
-            date: {
-              gte: new Date(start.getTime() - 24 * 60 * 60 * 1000),
-              lte: new Date(end.getTime() + 24 * 60 * 60 * 1000),
-            },
+            date: calendarRange,
           },
           select: {
             employeeId: true,
@@ -147,8 +183,8 @@ export async function loadHrEvaluations(
       : prisma.employeeShift.findMany({
           where: {
             employeeId: { in: employeeIds },
-            startDate: { lte: end },
-            OR: [{ endDate: null }, { endDate: { gte: start } }],
+            startDate: { lte: calendarRange.lte },
+            OR: [{ endDate: null }, { endDate: { gte: calendarRange.gte } }],
             ...(params.shiftId ? { shiftId: stringToBigint(params.shiftId) } : {}),
           },
           select: {
@@ -214,8 +250,6 @@ export async function loadHrEvaluations(
     companies.map((c) => [bigintToString(c.id), c.earlyLeaveToleranceMinutes])
   );
 
-  const days = eachDayOfInterval({ start: params.from, end: params.to });
-
   let evaluations = evaluatePeriod({
     employees: employees.map((e) => ({
       id: bigintToString(e.id),
@@ -225,8 +259,13 @@ export async function loadHrEvaluations(
       branchName: e.branch.name,
       positionName: e.position?.name ?? null,
       companyId: bigintToString(e.companyId),
+      timeZone: resolveTimeZone(e.branch.timezone),
     })),
-    days,
+    days: (employee) => {
+      const zone = resolveTimeZone(employee.timeZone);
+      const range = rangeByZone.get(zone) ?? params.range(zone);
+      return dateKeyRange(range.from, range.to);
+    },
     assignments: shiftAssignments,
     records: records.map((r) => ({
       employeeId: bigintToString(r.employeeId),
@@ -239,8 +278,27 @@ export async function loadHrEvaluations(
   });
 
   if (params.shiftId) {
+    const zoneByEmployee = new Map(
+      employees.map((e) => [
+        bigintToString(e.id),
+        resolveTimeZone(e.branch.timezone),
+      ])
+    );
+    const eligible = employeesAssignedToShift(
+      shiftAssignments,
+      params.shiftId,
+      (employeeId) => {
+        const timeZone = zoneByEmployee.get(employeeId) ?? DEFAULT_TIMEZONE;
+        return {
+          timeZone,
+          range: rangeByZone.get(timeZone) ?? params.range(timeZone),
+        };
+      }
+    );
     evaluations = evaluations.filter(
-      (r) => !r.isWorkDay || r.shiftId === params.shiftId
+      (r) =>
+        eligible.has(r.employeeId) &&
+        (!r.isWorkDay || r.shiftId === params.shiftId)
     );
   }
 

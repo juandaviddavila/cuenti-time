@@ -7,6 +7,8 @@ import { createAuditLog } from "@/lib/audit";
 import { scheduleWebhookEvent } from "@/lib/webhooks/dispatch";
 import { stringToBigint } from "@/lib/bigint";
 import { isCountryCode } from "@/lib/countries";
+import { timeZoneSchema } from "@/lib/schemas/timezone";
+import { DEFAULT_TIMEZONE } from "@/lib/timezone";
 
 // ─── Schemas ──────────────────────────────────────────────────────────────────
 
@@ -29,6 +31,7 @@ const createBranchSchema = z.object({
   longitude: z.number().min(-180).max(180).optional(),
   googlePlaceId: z.string().max(255).optional(),
   radiusMeters: z.number().int().min(1).max(100000).optional(),
+  timezone: timeZoneSchema.default(DEFAULT_TIMEZONE),
 });
 
 // ─── GET /api/branches ─────────────────────────────────────────────────────────
@@ -160,7 +163,7 @@ export async function POST(request: NextRequest) {
       entity: "BRANCH",
       entityId: branch.id,
       companyId: branch.companyId,
-      newValues: { name: branch.name, code: branch.code, status: branch.status },
+      newValues: { name: branch.name, code: branch.code, status: branch.status, timezone: branch.timezone },
     });
     scheduleWebhookEvent({
       companyId: branch.companyId,

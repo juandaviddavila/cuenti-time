@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { startOfDay, endOfDay, differenceInMinutes } from "date-fns";
+import { differenceInMinutes } from "date-fns";
 import { z } from "zod";
 import {
   isApiTokenContext,
@@ -7,7 +7,15 @@ import {
 } from "@/lib/api-token-auth";
 import { prisma } from "@/lib/prisma";
 import { createAuditLog } from "@/lib/audit";
-import { parseLocalDateParam } from "@/lib/hr/local-date";
+import {
+  DEFAULT_TIMEZONE,
+  dateKeyInZone,
+  parseDateParam,
+  resolveTimeZone,
+  zonedDateRange,
+  zonedDayRange,
+} from "@/lib/timezone";
+import { recordedAtByBranch } from "@/lib/branch-day-filter";
 import { scheduleWebhookEvent } from "@/lib/webhooks/dispatch";
 import { stringToBigint } from "@/lib/bigint";
 
@@ -58,22 +66,33 @@ export async function GET(request: NextRequest) {
     }
   }
 
-  let recordedAt: { gte?: Date; lte?: Date } | undefined;
-  if (date) {
-    const d = parseLocalDateParam(date);
-    recordedAt = { gte: startOfDay(d), lte: endOfDay(d) };
-  } else if (from || to) {
-    recordedAt = {
-      ...(from ? { gte: startOfDay(parseLocalDateParam(from)) } : {}),
-      ...(to ? { lte: endOfDay(parseLocalDateParam(to)) } : {}),
-    };
+  const rawFrom = date || from;
+  const rawTo = date || to;
+  const fromDay = rawFrom ? parseDateParam(rawFrom, DEFAULT_TIMEZONE) : undefined;
+  const toDay = rawTo ? parseDateParam(rawTo, DEFAULT_TIMEZONE) : undefined;
+  if (fromDay === null || toDay === null) {
+    return NextResponse.json({ error: "Fechas inválidas" }, { status: 400 });
   }
+
+  const dayClauses =
+    fromDay || toDay
+      ? recordedAtByBranch(
+          await prisma.branch.findMany({
+            where: {
+              companyId: stringToBigint(auth.companyId),
+              ...(branchId ? { id: branchIdBigInt } : {}),
+            },
+            select: { id: true, timezone: true },
+          }),
+          (zone) => zonedDateRange(fromDay, toDay, zone)
+        )
+      : undefined;
 
   const records = await prisma.attendanceRecord.findMany({
     where: { companyId: stringToBigint(auth.companyId),
       ...(employeeId ? { employeeId: employeeIdBigInt } : {}),
       ...(branchId ? { branchId: branchIdBigInt } : {}),
-      ...(recordedAt ? { recordedAt } : {}),
+      ...(dayClauses ? { OR: dayClauses } : {}),
     },
     orderBy: { recordedAt: "desc" },
     take: 500,
@@ -120,6 +139,7 @@ export async function POST(request: NextRequest) {
         companyId: true,
         status: true,
         duplicateWindowMinutes: true,
+        timezone: true,
       },
     }),
   ]);
@@ -142,8 +162,11 @@ export async function POST(request: NextRequest) {
 
   try {
     const record = await prisma.$transaction(async (tx) => {
-      const dayStart = startOfDay(at);
-      const dayEnd = endOfDay(at);
+      const timeZone = resolveTimeZone(branch.timezone);
+      const { start: dayStart, end: dayEnd } = zonedDayRange(
+        dateKeyInZone(at, timeZone),
+        timeZone
+      );
 
       const lastRecord = await tx.attendanceRecord.findFirst({
         where: { companyId: stringToBigint(auth.companyId),

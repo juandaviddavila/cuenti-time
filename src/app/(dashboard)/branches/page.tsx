@@ -47,6 +47,7 @@ export default async function BranchesPage() {
         longitude: b.longitude,
         googlePlaceId: b.googlePlaceId,
         radiusMeters: b.radiusMeters,
+        timezone: b.timezone,
         createdAt: b.createdAt.toISOString(),
       })))}
     />

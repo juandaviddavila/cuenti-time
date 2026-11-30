@@ -7,6 +7,7 @@ import { createAuditLog } from "@/lib/audit";
 import { scheduleWebhookEvent } from "@/lib/webhooks/dispatch";
 import { stringToBigint } from "@/lib/bigint";
 import { isCountryCode } from "@/lib/countries";
+import { timeZoneSchema } from "@/lib/schemas/timezone";
 
 // ─── Schema ───────────────────────────────────────────────────────────────────
 
@@ -29,6 +30,7 @@ const updateBranchSchema = z.object({
   longitude: z.number().min(-180).max(180).nullable().optional(),
   googlePlaceId: z.string().max(255).nullable().optional(),
   radiusMeters: z.number().int().min(1).max(100000).optional(),
+  timezone: timeZoneSchema.optional(),
 });
 
 type RouteParams = { params: { id: string } };
@@ -121,7 +123,7 @@ export async function PUT(request: NextRequest, { params }: RouteParams) {
   }
 
   try {
-    const oldValues = { name: existing.name, code: existing.code, status: existing.status, duplicateWindowMinutes: existing.duplicateWindowMinutes };
+    const oldValues = { name: existing.name, code: existing.code, status: existing.status, duplicateWindowMinutes: existing.duplicateWindowMinutes, timezone: existing.timezone };
     const branch = await prisma.branch.update({
       where: { id },
       data: parsed.data,
@@ -138,7 +140,7 @@ export async function PUT(request: NextRequest, { params }: RouteParams) {
       entityId: branch.id,
       companyId: branch.companyId,
       oldValues,
-      newValues: { name: branch.name, code: branch.code, status: branch.status, duplicateWindowMinutes: branch.duplicateWindowMinutes },
+      newValues: { name: branch.name, code: branch.code, status: branch.status, duplicateWindowMinutes: branch.duplicateWindowMinutes, timezone: branch.timezone },
     });
     scheduleWebhookEvent({
       companyId: branch.companyId,

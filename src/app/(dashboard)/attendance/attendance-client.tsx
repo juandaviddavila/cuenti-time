@@ -54,6 +54,11 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { getInitials, formatDateTime } from "@/lib/utils";
+import {
+  dateKeyInZone,
+  dateTimeLocalToUtc,
+  toDateTimeLocalInZone,
+} from "@/lib/timezone";
 import type { AttendanceType, ValidationResult } from "@/types/attendance";
 import type { UserRole } from "@/types/user";
 
@@ -65,6 +70,8 @@ interface AttendanceRow {
   branchName: string;
   type: AttendanceType;
   recordedAt: string;
+  /** Zona de la sucursal donde se marcó. */
+  timeZone: string;
   validationStatus: ValidationResult;
   confidenceScore?: number;
   isManual: boolean;
@@ -96,12 +103,6 @@ const VALIDATION_LABELS: Record<ValidationResult, { label: string; color: string
   MULTIPLE_FACES: { label: "Múltiples rostros", color: "bg-orange-500/10 text-orange-600 border-orange-200" },
 };
 
-function toDatetimeLocalValue(iso: string): string {
-  const d = new Date(iso);
-  const pad = (n: number) => String(n).padStart(2, "0");
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
-}
-
 export function AttendanceClient({ records: initialRecords, stats, userRole }: Props) {
   const [records, setRecords] = useState(initialRecords);
   const [search, setSearch] = useState("");
@@ -124,7 +125,9 @@ export function AttendanceClient({ records: initialRecords, stats, userRole }: P
       const q = search.toLowerCase();
       const matchesSearch = !search || r.employeeName.toLowerCase().includes(q);
       const matchesType = typeFilter === "all" || r.type === typeFilter;
-      const matchesDate = !dateFilter || r.recordedAt.startsWith(dateFilter);
+      const matchesDate =
+        !dateFilter ||
+        dateKeyInZone(new Date(r.recordedAt), r.timeZone) === dateFilter;
       return matchesSearch && matchesType && matchesDate;
     });
   }, [records, search, typeFilter, dateFilter]);
@@ -138,7 +141,9 @@ export function AttendanceClient({ records: initialRecords, stats, userRole }: P
 
   function openEdit(row: AttendanceRow) {
     setEditTarget(row);
-    setEditDatetime(toDatetimeLocalValue(row.recordedAt));
+    setEditDatetime(
+      toDateTimeLocalInZone(new Date(row.recordedAt), row.timeZone)
+    );
     setEditNotes(row.notes ?? "");
   }
 
@@ -149,7 +154,10 @@ export function AttendanceClient({ records: initialRecords, stats, userRole }: P
     }
     setSaving(true);
     try {
-      const recordedAt = new Date(editDatetime).toISOString();
+      const recordedAt = dateTimeLocalToUtc(
+        editDatetime,
+        editTarget.timeZone
+      ).toISOString();
       const res = await fetch(`/api/attendance/${editTarget.id}`, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
@@ -355,7 +363,7 @@ export function AttendanceClient({ records: initialRecords, stats, userRole }: P
                     <StatusBadge status={r.type} />
                   </TableCell>
                   <TableCell className="text-sm text-muted-foreground">
-                    {formatDateTime(r.recordedAt)}
+                    {formatDateTime(r.recordedAt, r.timeZone)}
                   </TableCell>
                   <TableCell>
                     {(() => {
@@ -422,7 +430,7 @@ export function AttendanceClient({ records: initialRecords, stats, userRole }: P
                         <p className="font-semibold text-sm">{r.employeeName}</p>
                         <p className="text-xs text-muted-foreground">{r.branchName}</p>
                         <p className="text-xs text-muted-foreground">
-                          {formatDateTime(r.recordedAt)}
+                          {formatDateTime(r.recordedAt, r.timeZone)}
                         </p>
                       </div>
                       <ActionButtons row={r} />
@@ -539,7 +547,7 @@ export function AttendanceClient({ records: initialRecords, stats, userRole }: P
             <AlertDialogTitle>¿Eliminar esta marcación?</AlertDialogTitle>
             <AlertDialogDescription>
               {deleteTarget
-                ? `Se eliminará la ${deleteTarget.type === "CHECK_IN" ? "entrada" : "salida"} de ${deleteTarget.employeeName} (${formatDateTime(deleteTarget.recordedAt)}). Esta acción no se puede deshacer.`
+                ? `Se eliminará la ${deleteTarget.type === "CHECK_IN" ? "entrada" : "salida"} de ${deleteTarget.employeeName} (${formatDateTime(deleteTarget.recordedAt, deleteTarget.timeZone)}). Esta acción no se puede deshacer.`
                 : ""}
             </AlertDialogDescription>
           </AlertDialogHeader>

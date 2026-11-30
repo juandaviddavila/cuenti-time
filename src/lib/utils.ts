@@ -1,28 +1,31 @@
 import { type ClassValue, clsx } from "clsx";
 import { twMerge } from "tailwind-merge";
+import { resolveTimeZone } from "@/lib/timezone";
 
 export function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs));
 }
 
-export function formatDate(date: Date | string): string {
+export function formatDate(date: Date | string, timeZone?: string): string {
   return new Date(date).toLocaleDateString("es-CO", {
     day: "2-digit",
     month: "2-digit",
     year: "numeric",
+    ...(timeZone ? { timeZone: resolveTimeZone(timeZone) } : {}),
   });
 }
 
-export function formatTime(date: Date | string): string {
+export function formatTime(date: Date | string, timeZone?: string): string {
   return new Date(date).toLocaleTimeString("es-CO", {
     hour: "2-digit",
     minute: "2-digit",
     hour12: true,
+    ...(timeZone ? { timeZone: resolveTimeZone(timeZone) } : {}),
   });
 }
 
-export function formatDateTime(date: Date | string): string {
-  return `${formatDate(date)} ${formatTime(date)}`;
+export function formatDateTime(date: Date | string, timeZone?: string): string {
+  return `${formatDate(date, timeZone)} ${formatTime(date, timeZone)}`;
 }
 
 export function formatCurrency(amount: number): string {

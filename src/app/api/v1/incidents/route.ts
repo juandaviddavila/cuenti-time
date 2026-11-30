@@ -1,11 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
-import { startOfDay, endOfDay } from "date-fns";
 import {
   isApiTokenContext,
   requireApiToken,
 } from "@/lib/api-token-auth";
 import { prisma } from "@/lib/prisma";
-import { parseLocalDateParam } from "@/lib/hr/local-date";
+import { DEFAULT_TIMEZONE, parseDateParam } from "@/lib/timezone";
+import { incidentIdsOnDays } from "@/lib/incident-date-filter";
 import { stringToBigint } from "@/lib/bigint";
 
 export async function GET(request: NextRequest) {
@@ -51,24 +51,26 @@ export async function GET(request: NextRequest) {
     }
   }
 
-  let dateFilter: { gte?: Date; lte?: Date } | undefined;
-  if (date) {
-    const d = parseLocalDateParam(date);
-    dateFilter = { gte: startOfDay(d), lte: endOfDay(d) };
-  } else if (from || to) {
-    dateFilter = {
-      ...(from ? { gte: startOfDay(parseLocalDateParam(from)) } : {}),
-      ...(to ? { lte: endOfDay(parseLocalDateParam(to)) } : {}),
-    };
+  const rawFrom = date || from;
+  const rawTo = date || to;
+  const fromDay = rawFrom ? parseDateParam(rawFrom, DEFAULT_TIMEZONE) : undefined;
+  const toDay = rawTo ? parseDateParam(rawTo, DEFAULT_TIMEZONE) : undefined;
+  if (fromDay === null || toDay === null) {
+    return NextResponse.json({ error: "Fechas inválidas" }, { status: 400 });
   }
 
+  const where = { companyId: stringToBigint(auth.companyId),
+    ...(employeeId ? { employeeId: employeeIdBigInt } : {}),
+    ...(branchId ? { branchId: branchIdBigInt } : {}),
+    ...(incidentTypeId ? { incidentTypeId: incidentTypeIdBigInt } : {}),
+  };
+  const dayIds =
+    fromDay || toDay
+      ? await incidentIdsOnDays(where, fromDay, toDay)
+      : undefined;
+
   const incidents = await prisma.incident.findMany({
-    where: { companyId: stringToBigint(auth.companyId),
-      ...(employeeId ? { employeeId: employeeIdBigInt } : {}),
-      ...(branchId ? { branchId: branchIdBigInt } : {}),
-      ...(incidentTypeId ? { incidentTypeId: incidentTypeIdBigInt } : {}),
-      ...(dateFilter ? { date: dateFilter } : {}),
-    },
+    where: { ...where, ...(dayIds ? { id: { in: dayIds } } : {}) },
     include: {
       employee: { select: { id: true, fullName: true } },
       branch: { select: { id: true, name: true } },

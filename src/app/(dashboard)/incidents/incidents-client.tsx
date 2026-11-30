@@ -32,6 +32,7 @@ import {
   addMonths,
 } from "date-fns";
 import { es } from "date-fns/locale";
+import { browserTimeZone, calendarDateToLocalDate } from "@/lib/timezone";
 import { PageHeader } from "@/components/shared/page-header";
 import { EmptyState } from "@/components/shared/empty-state";
 import { Button } from "@/components/ui/button";
@@ -113,6 +114,11 @@ const incidentSchema = z.object({
 
 type IncidentForm = z.infer<typeof incidentSchema>;
 
+/** Día de calendario de la novedad como fecha local del navegador. */
+function incidentDay(iso: string): Date {
+  return calendarDateToLocalDate(new Date(iso), browserTimeZone());
+}
+
 export function IncidentsClient({ userRole, incidents: initial, incidentTypes, employees, branches }: Props) {
   const canEdit = userRole === "SAAS_SUPER_ADMIN" || userRole === "COMPANY_ADMIN" || userRole === "BRANCH_SUPERVISOR";
 
@@ -154,7 +160,7 @@ export function IncidentsClient({ userRole, incidents: initial, incidentTypes, e
         employeeFilter.length === 0 ||
         (inc.employeeId != null && employeeFilter.includes(inc.employeeId));
       const matchesBranch = branchFilter === "all" || inc.branchId === branchFilter;
-      const matchesDate = !selectedDate || isSameDay(new Date(inc.date), selectedDate);
+      const matchesDate = !selectedDate || isSameDay(incidentDay(inc.date), selectedDate);
       return matchesSearch && matchesEmployee && matchesBranch && matchesDate;
     });
   }, [incidents, search, employeeFilter, branchFilter, selectedDate]);
@@ -162,7 +168,7 @@ export function IncidentsClient({ userRole, incidents: initial, incidentTypes, e
   const groupedByDate = useMemo(() => {
     const map = new Map<string, Incident[]>();
     incidents.forEach((inc) => {
-      const key = format(new Date(inc.date), "yyyy-MM-dd");
+      const key = format(incidentDay(inc.date), "yyyy-MM-dd");
       const list = map.get(key) ?? [];
       list.push(inc);
       map.set(key, list);
@@ -190,7 +196,7 @@ export function IncidentsClient({ userRole, incidents: initial, incidentTypes, e
       employeeId: incident.employeeId ?? "none",
       branchId: incident.branchId ?? "none",
       incidentTypeId: incident.incidentTypeId,
-      date: new Date(incident.date),
+      date: incidentDay(incident.date),
       overrideStart: incident.overrideStart ?? "",
       overrideEnd: incident.overrideEnd ?? "",
       reason: incident.reason ?? "",
@@ -407,7 +413,7 @@ export function IncidentsClient({ userRole, incidents: initial, incidentTypes, e
                     {filtered.map((inc) => (
                       <TableRow key={inc.id}>
                         <TableCell className="whitespace-nowrap">
-                          {format(new Date(inc.date), "dd/MM/yyyy")}
+                          {format(incidentDay(inc.date), "dd/MM/yyyy")}
                         </TableCell>
                         <TableCell>
                           <span className="inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium bg-orange-500/10 text-orange-600 border border-orange-200 dark:border-orange-800">
@@ -468,7 +474,7 @@ export function IncidentsClient({ userRole, incidents: initial, incidentTypes, e
                       <div className="flex items-start justify-between">
                         <div className="space-y-1">
                           <p className="text-sm font-medium">
-                            {format(new Date(inc.date), "dd/MM/yyyy")}
+                            {format(incidentDay(inc.date), "dd/MM/yyyy")}
                           </p>
                           <span className="inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium bg-orange-500/10 text-orange-600 border border-orange-200 dark:border-orange-800">
                             {inc.incidentType.name}

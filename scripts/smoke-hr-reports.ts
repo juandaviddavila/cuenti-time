@@ -14,7 +14,7 @@ import {
 } from "../src/lib/hr/day-evaluation";
 import type { EmployeeShiftAssignment } from "../src/lib/shift-schedule";
 import { bigintToString } from "../src/lib/bigint";
-import { eachDayOfInterval } from "date-fns";
+import { dateKeyRange } from "../src/lib/timezone";
 
 const prisma = new PrismaClient();
 
@@ -134,7 +134,7 @@ async function main() {
     incidentType: i.incidentType,
   }));
 
-  const days = eachDayOfInterval({ start: from, end: new Date(2026, 6, 20) });
+  const days = dateKeyRange("2026-07-01", "2026-07-20");
   const evaluations = evaluatePeriod({
     employees: employees.map((e) => ({
       id: bigintToString(e.id),

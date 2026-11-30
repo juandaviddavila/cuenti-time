@@ -1,8 +1,15 @@
 import { z } from "zod";
-import { endOfDay, startOfDay } from "date-fns";
 import { prisma } from "@/lib/prisma";
 import { loadHrEvaluations } from "@/lib/hr/load-hr-evaluations";
-import { parseLocalDateParam } from "@/lib/hr/local-date";
+import {
+  DEFAULT_TIMEZONE,
+  formatDateTimeInZone,
+  parseDateParam,
+  resolveTimeZone,
+  todayDateKey,
+  zonedDateRange,
+} from "@/lib/timezone";
+import { recordedAtByBranch, referenceTimeZone } from "@/lib/branch-day-filter";
 import type { UserRole } from "@/types/user";
 import type { TenantSession } from "@/lib/tenant";
 import type { ApiTokenContext } from "@/lib/api-token-auth";
@@ -81,6 +88,19 @@ async function validateEmployeeId(employeeId: string, companyId: bigint): Promis
   }
 }
 
+function toDateKey(value: string): string {
+  const key = parseDateParam(value, DEFAULT_TIMEZONE);
+  if (!key) throw invalidParams(`Fecha inválida: ${value}`);
+  return key;
+}
+
+function loadBranchZones(companyId: bigint, branchId?: bigint) {
+  return prisma.branch.findMany({
+    where: { companyId, ...(branchId ? { id: branchId } : {}) },
+    select: { id: true, timezone: true },
+  });
+}
+
 async function validateShiftId(shiftId: string, companyId: bigint): Promise<void> {
   const id = stringToBigint(shiftId);
   const shift = await prisma.shift.findUnique({
@@ -105,8 +125,7 @@ async function runHrReport(
   if (input.shiftId) await validateShiftId(input.shiftId, companyId);
 
   const result = await loadHrEvaluations(tokenContextToSession(token), {
-    from: parseLocalDateParam(input.from),
-    to: parseLocalDateParam(input.to),
+    range: () => ({ from: toDateKey(input.from), to: toDateKey(input.to) }),
     report,
     branchId: input.branchId,
     employeeId: input.employeeId,
@@ -318,12 +337,15 @@ const getAttendanceRecords: ToolHandler = {
 
     const employeeId = input.employeeId ? stringToBigint(input.employeeId) : undefined;
     const branchId = input.branchId ? stringToBigint(input.branchId) : undefined;
+    const fromDay = toDateKey(input.from);
+    const toDay = toDateKey(input.to);
     const where = {
       companyId: ctx.companyId,
-      recordedAt: {
-        gte: startOfDay(parseLocalDateParam(input.from)),
-        lte: endOfDay(parseLocalDateParam(input.to)),
-      },
+      // El período se resuelve en la zona de cada sucursal.
+      OR: recordedAtByBranch(
+        await loadBranchZones(ctx.companyId, branchId),
+        (zone) => zonedDateRange(fromDay, toDay, zone)
+      ),
       ...(employeeId ? { employeeId } : {}),
       ...(branchId ? { branchId } : {}),
       ...(input.type ? { type: input.type } : {}),
@@ -358,6 +380,7 @@ const getAttendanceRecords: ToolHandler = {
               id: true,
               name: true,
               code: true,
+              timezone: true,
             },
           },
         },
@@ -376,7 +399,13 @@ const getAttendanceRecords: ToolHandler = {
             range: { from: input.from, to: input.to },
             total,
             count: records.length,
-            data: records,
+            data: records.map((record) => ({
+              ...record,
+              recordedAtLocal: formatDateTimeInZone(
+                record.recordedAt,
+                resolveTimeZone(record.branch.timezone)
+              ),
+            })),
           }),
         },
       ],
@@ -443,17 +472,18 @@ const getPresentNow: ToolHandler = {
     const input = parseArgs<GetPresentNowInput>(getPresentNowSchema, args);
     if (input.branchId) await validateBranchId(input.branchId, ctx.companyId);
 
-    const selectedDate = input.date
-      ? parseLocalDateParam(input.date)
-      : new Date();
+    const requestedDay = input.date ? toDateKey(input.date) : undefined;
+    const now = new Date();
     const branchId = input.branchId ? stringToBigint(input.branchId) : undefined;
+    const branchZones = await loadBranchZones(ctx.companyId, branchId);
     const records = await prisma.attendanceRecord.findMany({
       where: {
         companyId: ctx.companyId,
-        recordedAt: {
-          gte: startOfDay(selectedDate),
-          lte: endOfDay(selectedDate),
-        },
+        // Sin fecha, "hoy" es el de cada sucursal.
+        OR: recordedAtByBranch(branchZones, (zone) => {
+          const day = requestedDay ?? todayDateKey(zone, now);
+          return zonedDateRange(day, day, zone);
+        }),
         ...(branchId ? { branchId } : {}),
       },
       select: {
@@ -469,7 +499,7 @@ const getPresentNow: ToolHandler = {
             position: { select: { id: true, name: true } },
           },
         },
-        branch: { select: { id: true, name: true, code: true } },
+        branch: { select: { id: true, name: true, code: true, timezone: true } },
       },
       orderBy: { recordedAt: "asc" },
     });
@@ -489,17 +519,19 @@ const getPresentNow: ToolHandler = {
           text: safeJson({
             date:
               input.date ??
-              `${selectedDate.getFullYear()}-${String(
-                selectedDate.getMonth() + 1
-              ).padStart(2, "0")}-${String(selectedDate.getDate()).padStart(
-                2,
-                "0"
-              )}`,
+              todayDateKey(
+                referenceTimeZone(branchZones.map((b) => b.timezone)),
+                now
+              ),
             count: present.length,
             data: present.map((record) => ({
               employee: record.employee,
               branch: record.branch,
               checkedInAt: record.recordedAt,
+              checkedInAtLocal: formatDateTimeInZone(
+                record.recordedAt,
+                resolveTimeZone(record.branch.timezone)
+              ),
             })),
           }),
         },
@@ -578,6 +610,7 @@ const listBranches: ToolHandler = {
           code: true,
           city: true,
           countryCode: true,
+          timezone: true,
           status: true,
           latitude: true,
           longitude: true,
@@ -652,8 +685,12 @@ const getIncidents: ToolHandler = {
     if (input.employeeId) await validateEmployeeId(input.employeeId, ctx.companyId);
     if (input.shiftId) await validateShiftId(input.shiftId, ctx.companyId);
 
-    const start = input.from ? parseLocalDateParam(input.from) : undefined;
-    const end = input.to ? parseLocalDateParam(input.to) : undefined;
+    const start = input.from
+      ? new Date(`${toDateKey(input.from)}T00:00:00.000Z`)
+      : undefined;
+    const end = input.to
+      ? new Date(`${toDateKey(input.to)}T00:00:00.000Z`)
+      : undefined;
     const employeeId = input.employeeId ? stringToBigint(input.employeeId) : undefined;
     const branchId = input.branchId ? stringToBigint(input.branchId) : undefined;
     const shiftId = input.shiftId ? stringToBigint(input.shiftId) : undefined;
