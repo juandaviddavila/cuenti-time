@@ -37,6 +37,7 @@ export function fakeDb(data: FakeData) {
     ...row,
     branch: data.branches.find((b) => b.id === row.branchId),
   });
+  const locks = new Map<string, Promise<void>>();
   const table = (rows: Row[]) => ({
     findMany: async (args: { where?: Row } = {}) => rows.filter((r) => matches(r, args.where)).map(withRelations),
     findFirst: async (args: { where?: Row } = {}) => {
@@ -65,7 +66,32 @@ export function fakeDb(data: FakeData) {
     employee: table(data.employees),
     attendanceRecord: table(data.records),
     attendanceCorrection: table(data.corrections),
-    $transaction: async <T>(work: (tx: unknown) => Promise<T>): Promise<T> => work(db),
+    // Transactions run concurrently, like in PostgreSQL. Only an advisory lock
+    // ($executeRaw) serializes them, and it is held until the transaction ends.
+    $transaction: async <T>(work: (tx: unknown) => Promise<T>): Promise<T> => {
+      const releases: (() => void)[] = [];
+      const tx = {
+        ...db,
+        $executeRaw: async (query: TemplateStringsArray, ...values: unknown[]) => {
+          if (!query.join("?").includes("pg_advisory_xact_lock")) {
+            throw new Error("Unsupported raw query");
+          }
+          const key = String(values[0]);
+          const previous = locks.get(key) ?? Promise.resolve();
+          let release = () => {};
+          const held = new Promise<void>((resolve) => (release = resolve));
+          locks.set(key, previous.then(() => held));
+          await previous;
+          releases.push(release);
+          return 1;
+        },
+      };
+      try {
+        return await work(tx);
+      } finally {
+        releases.forEach((release) => release());
+      }
+    },
   };
   return db;
 }

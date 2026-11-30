@@ -6,7 +6,7 @@ import {
   zonedDateRange,
 } from "@/lib/timezone";
 import { checkCapture } from "@/lib/attendance/capture-rules";
-import { ACTIVE_MARKS, loadMarksAround } from "@/lib/attendance/mark-queries";
+import { ACTIVE_MARKS, loadMarksAround, lockEmployeeMarks } from "@/lib/attendance/mark-queries";
 import { recordedAtByBranch } from "@/lib/branch-day-filter";
 import { prisma } from "@/lib/prisma";
 import { requireSession, userBypassesGeofence } from "@/lib/server-auth";
@@ -147,6 +147,8 @@ export async function POST(request: NextRequest) {
 
   try {
     const result = await prisma.$transaction(async (tx) => {
+      await lockEmployeeMarks(tx, employeeId);
+      // Taken after the lock: a request that waited must not look older.
       const now = new Date();
       const marks = await loadMarksAround(
         tx,
@@ -181,6 +183,8 @@ export async function POST(request: NextRequest) {
           employeeId,
           type,
           ...rest,
+          // The database default is the start of the transaction, before the wait.
+          recordedAt: now,
           distanceFromBranch,
           ipAddress:
             request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ??

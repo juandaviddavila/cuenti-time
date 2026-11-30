@@ -12,7 +12,7 @@ import {
   zonedDateRange,
 } from "@/lib/timezone";
 import { checkCapture } from "@/lib/attendance/capture-rules";
-import { ACTIVE_MARKS, loadMarksAround } from "@/lib/attendance/mark-queries";
+import { ACTIVE_MARKS, loadMarksAround, lockEmployeeMarks } from "@/lib/attendance/mark-queries";
 import { recordedAtByBranch } from "@/lib/branch-day-filter";
 import { scheduleWebhookEvent } from "@/lib/webhooks/dispatch";
 import { stringToBigint } from "@/lib/bigint";
@@ -155,11 +155,13 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: "Sucursal inactiva" }, { status: 422 });
   }
 
-  const at = recordedAt ? new Date(recordedAt) : new Date();
   const windowMinutes = branch.duplicateWindowMinutes;
 
   try {
     const record = await prisma.$transaction(async (tx) => {
+      await lockEmployeeMarks(tx, employeeIdBigInt);
+      // Taken after the lock: a request that waited must not look older.
+      const at = recordedAt ? new Date(recordedAt) : new Date();
       const marks = await loadMarksAround(
         tx,
         { companyId: stringToBigint(auth.companyId), employeeId: employeeIdBigInt },

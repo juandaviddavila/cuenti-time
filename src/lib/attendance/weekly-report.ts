@@ -300,22 +300,28 @@ function buildRow(
   }
 
   const alerts: ReportAlert[] = [];
+  // Unlike a session, an unpaired mark stays on its own day: a pair that cannot
+  // be paired may span weeks, and none of its marks can drop out of sight.
   for (const issue of issues) {
-    const date = localDate(issue.marks[0]);
+    const flagged = new Map<string, ReportAlert>();
     for (const mark of issue.marks) {
+      const date = localDate(mark);
       place(date, mark, isComputableMark(mark) ? "PENDING" : "REJECTED");
+      const day = days.get(date);
+      if (!day || flagged.has(date)) continue;
+      const alert: ReportAlert = {
+        kind: issue.kind,
+        date,
+        markId: mark.id,
+        pending: PENDING_KINDS.includes(issue.kind),
+        message: alertMessage(issue),
+      };
+      day.alerts.push(alert);
+      flagged.set(date, alert);
     }
-    const day = days.get(date);
-    if (!day) continue;
-    const alert: ReportAlert = {
-      kind: issue.kind,
-      date,
-      markId: issue.marks[0].id,
-      pending: PENDING_KINDS.includes(issue.kind),
-      message: alertMessage(issue),
-    };
-    day.alerts.push(alert);
-    alerts.push(alert);
+    // The week counts the problem once, even when it touches two of its days.
+    const first = Array.from(flagged.values())[0];
+    if (first) alerts.push(first);
   }
 
   for (const mark of marks) {

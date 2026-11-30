@@ -2,10 +2,10 @@
  * Manual corrections: add a forgotten mark, edit it or annul it. Each one needs
  * a reason and leaves author, date and previous value; nothing is deleted.
  */
-import type { AttendanceRecord, PrismaClient } from "@prisma/client";
+import type { AttendanceRecord, Prisma, PrismaClient } from "@prisma/client";
 import { CORRECTION_ROLES, resolveAttendanceScope } from "@/lib/attendance/access";
 import { checkCorrection } from "@/lib/attendance/capture-rules";
-import { ACTIVE_MARKS, loadMarksAround } from "@/lib/attendance/mark-queries";
+import { ACTIVE_MARKS, loadMarksAround, lockEmployeeMarks } from "@/lib/attendance/mark-queries";
 import { isComputableMark, minutesBetween } from "@/lib/attendance/pairing";
 import { bigintToString, stringToBigintSafe } from "@/lib/bigint";
 import type { TenantSession } from "@/lib/tenant";
@@ -100,6 +100,7 @@ export async function addMissedMark(
   }
 
   return db.$transaction(async (tx): Promise<CorrectionResult> => {
+    await lockEmployeeMarks(tx, employeeId);
     const marks = await loadMarksAround(
       tx,
       { companyId: employee.companyId, employeeId },
@@ -156,6 +157,22 @@ async function findCorrectableMark(
   return { ok: true, record };
 }
 
+/**
+ * Locks the employee and reads the mark again: another request may have changed
+ * or annulled it since it was authorized.
+ */
+async function lockAndReload(
+  tx: Prisma.TransactionClient,
+  found: AttendanceRecord
+): Promise<AttendanceRecord | null> {
+  await lockEmployeeMarks(tx, found.employeeId);
+  const current = await tx.attendanceRecord.findFirst({
+    where: { id: found.id, companyId: found.companyId, ...ACTIVE_MARKS },
+  });
+  // Copied because the update must not change what is kept as previous value.
+  return current ? { ...current } : null;
+}
+
 export async function editMark(
   db: PrismaClient,
   author: CorrectionAuthor,
@@ -168,10 +185,10 @@ export async function editMark(
   if (Number.isNaN(input.recordedAt.getTime())) return fail(400, "Datos inválidos");
   const found = await findCorrectableMark(db, author, id);
   if (!found.ok) return found;
-  // Copied because the update must not change what is kept as previous value.
-  const previous = { ...found.record };
 
   return db.$transaction(async (tx): Promise<CorrectionResult> => {
+    const previous = await lockAndReload(tx, found.record);
+    if (!previous) return fail(404, NOT_FOUND);
     const computable = isComputableMark(previous);
     // Forms send whole minutes: the same minute means the time was not touched.
     const sameTime = minutesBetween(previous.recordedAt, input.recordedAt) === 0;
@@ -219,9 +236,10 @@ export async function annulMark(
   if (invalid) return invalid;
   const found = await findCorrectableMark(db, author, id);
   if (!found.ok) return found;
-  const previous = { ...found.record };
 
   return db.$transaction(async (tx): Promise<CorrectionResult> => {
+    const previous = await lockAndReload(tx, found.record);
+    if (!previous) return fail(404, NOT_FOUND);
     const record = await tx.attendanceRecord.update({
       where: { id: previous.id },
       data: { annulledAt: now, annulledBy: author.userId, annulmentReason: reason.trim() },

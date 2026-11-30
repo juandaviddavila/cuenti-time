@@ -168,6 +168,47 @@ describe("weekly worked hours", () => {
   });
 });
 
+describe("unpaired marks are never hidden", () => {
+  // Sunday entry and Monday exit more than 16 h later.
+  const marks = () => place([IN("2026-10-25 08:00"), OUT("2026-10-26 17:00")]);
+  const week = (weekStart: string, employees = [ana]) => row(marks(), { weekStart, employees });
+
+  it("shows the exit as pending in its own week and day", () => {
+    for (const active of [true, false]) {
+      const result = week("2026-10-26", [{ ...ana, active }]);
+      assert.equal(result.status, "INCOMPLETE");
+      assert.deepEqual([result.workedMinutes, result.pendingCount, result.alerts.length], [0, 1, 1]);
+      assert.equal(result.alerts[0].date, "2026-10-26");
+      assert.deepEqual(result.days[0].marks.map((m) => [m.localDate, m.state]), [["2026-10-26", "PENDING"]]);
+      assert.equal(result.days[0].alerts.length, 1);
+    }
+  });
+
+  it("keeps the entry pending in the previous week", () => {
+    const result = week("2026-10-19");
+    assert.equal(result.status, "INCOMPLETE");
+    assert.equal(result.pendingCount, 1);
+    assert.deepEqual(result.days[6].marks.map((m) => m.localDate), ["2026-10-25"]);
+    assert.equal(result.days[6].alerts.length, 1);
+  });
+
+  it("marks both days of a pair inside one week and counts it once", () => {
+    const result = row(place([IN("2026-11-17 08:00"), OUT("2026-11-18 17:00")]));
+    assert.deepEqual(result.days.map((d) => d.marks.length), [0, 1, 1, 0, 0, 0, 0]);
+    assert.deepEqual(result.days.map((d) => d.alerts.length), [0, 1, 1, 0, 0, 0, 0]);
+    assert.deepEqual([result.pendingCount, result.alerts.length, result.alerts[0].date], [1, 1, "2026-11-17"]);
+  });
+
+  it("lists the exit on its own day in the Excel daily sheet", () => {
+    const result = report(marks(), { weekStart: "2026-10-26", employees: [{ ...ana, active: false }] });
+    const sheets = buildWeeklySheets(result, { calculatedAt: "x", generatedBy: "y", filters: {} });
+    const monday = sheets[1].rows[1];
+    assert.equal(monday[0], "2026-10-26");
+    assert.match(String(monday[4]), /^Salida 2026-10-26 17:00 .*no suma/);
+    assert.match(String(monday[8]), /16 horas/);
+  });
+});
+
 describe("Excel export", () => {
   it("neutralizes formula-like text", () => {
     for (const text of ["=1+1", "+57", "-x", "@cmd", "\t=1"]) assert.equal(neutralizeCell(text), `'${text}`);

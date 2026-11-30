@@ -164,6 +164,49 @@ describe("manual corrections", () => {
   });
 });
 
+describe("parallel corrections", () => {
+  const statuses = (results: Awaited<ReturnType<typeof annulMark>>[]) =>
+    results.map((r) => (r.ok ? 200 : r.status)).sort();
+  const parallel = <T>(times: number, work: () => Promise<T>) =>
+    Promise.all(Array.from({ length: times }, work));
+
+  it("stores only one of six identical manual adds", async () => {
+    const { data, db } = setup();
+    const results = await parallel(6, () => addMissedMark(db, author(admin), forgotten, NOW));
+    assert.deepEqual(statuses(results), [200, 422, 422, 422, 422, 422]);
+    assert.equal(data.records.length, 6);
+    assert.equal(data.corrections.length, 1);
+  });
+
+  it("annuls once: the other parallel annulments are rejected", async () => {
+    const { data, db } = setup();
+    const results = await parallel(5, () => annulMark(db, author(admin), "1", "Doble marca", NOW));
+    assert.deepEqual(statuses(results), [200, 404, 404, 404, 404]);
+    assert.equal(data.corrections.length, 1);
+  });
+
+  it("keeps the real previous value on each parallel edit", async () => {
+    const { data, db } = setup();
+    const edit = (local: string) =>
+      editMark(db, author(admin), "1", { recordedAt: at(local), reason: "Hora real" }, NOW);
+    await Promise.all([edit("2026-11-17 07:30"), edit("2026-11-17 07:00")]);
+    assert.deepEqual(
+      data.corrections.map((c) => c.previousRecordedAt),
+      [at("2026-11-17 08:00"), data.corrections[0].newRecordedAt]
+    );
+  });
+
+  it("does not edit a mark annulled in parallel", async () => {
+    const { data, db } = setup();
+    const results = await Promise.all([
+      annulMark(db, author(admin), "1", "Doble marca", NOW),
+      editMark(db, author(admin), "1", { recordedAt: at("2026-11-17 07:00"), reason: "Hora real" }, NOW),
+    ]);
+    assert.deepEqual(statuses(results), [200, 404]);
+    assert.deepEqual(data.corrections.map((c) => c.action), ["ANNUL"]);
+  });
+});
+
 describe("weekly report access", () => {
   const names = async (db: PrismaClient, session: TenantSession, extra?: Record<string, string>) => {
     const result = await weekly(db, session, extra);
