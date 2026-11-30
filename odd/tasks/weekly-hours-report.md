@@ -8,8 +8,8 @@ Branch `feat/weekly-hours-report` (stacked on `fix/branch-timezone`). Delivery: 
 - S4. Owner approved the HR recommendations: extras and uncovered schedule shown separately, never netted; hours only, no money; not a legal or pay record yet; unmarked lunch not deducted by default (per-company opt-in later, labelled as assumed break); platform keeps legal holidays and companies add their own; no overtime approval in v1; night shifts allowed, 16 h maximum session, 24 h shifts out; supervisors see their own staff, including other sites, read-only; lawyer per country before overtime is final.
 
 ## Tasks
-- T1 (S3 points 1-7): phase 0, overnight capture and session pairing. Delegated (context backstop). Implemented; verification pending.
-- T2 (S3 points 8-22): phases 1 and 1b, weekly worked hours and mark correction. Delegated (same writer, depends on T1). Implemented; verification pending.
+- T1 (S3 points 1-7): phase 0, overnight capture and session pairing. Delegated (context backstop). Done and verified; HR accepted with observations.
+- T2 (S3 points 8-22): phases 1 and 1b, weekly worked hours and mark correction. Delegated (same writer, depends on T1). Done and verified; HR accepted with observations.
 - T3: phases 2-5. Not started; each accepted by HR before the next.
 
 ## Log
@@ -17,3 +17,4 @@ Branch `feat/weekly-hours-report` (stacked on `fix/branch-timezone`). Delivery: 
 - L2 (user, verbatim): "luego de ellos y probar y aprobar publica"
 - L3: Panama and Colombia experts, arbiter, analyst and HR finished; reports in docs/labor-rules/. Legal findings are not independently validated.
 - L4 (user): "si" to the HR recommendations and to building by phases starting with the first delivery.
+- L5 (2026-11-30): commits ed776c8, 09ad1d5, ee0ea22, 6e3f8a4. Independent verification fixed: cross-week hidden exit, parallel duplicate writes. HR rejected once (note-only edit made a rejected mark count), fixed and rechecked over HTTP; HR verdict ACCEPTED WITH OBSERVATIONS. Before deploy, a person must run HR checklist (a): restorable backup and schema rehearsal, kiosk/face with camera, panel note-only and accept, dashboard/MCP, list old rejected marks that stop counting, night-shift assignments, Excel vs screen, mobile. Pending owner decision: night-shift anchoring. Native review not run for either branch (consent unanswered). Later: forgotten lunch insert, ANNUL audit filter, duplicate Excel alert, kiosk showing open-entry date. Not published.
