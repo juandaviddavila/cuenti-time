@@ -52,6 +52,7 @@ import {
   EMPTY_REPORT_MESSAGES,
   getReportBySlug,
 } from "@/lib/hr/report-catalog";
+import { isLunchNovelty, type LunchEvaluation } from "@/lib/attendance/lunch";
 
 const DAY_OUTCOME_OPTIONS = (
   Object.entries(DAY_OUTCOME_LABELS) as [DayOutcome, string][]
@@ -111,6 +112,7 @@ interface DayRow {
     excusesLate?: boolean;
     excusesEarlyLeave?: boolean;
   } | null;
+  lunch?: LunchEvaluation | null;
 }
 
 interface EmployeeSummaryRow {
@@ -126,6 +128,8 @@ interface EmployeeSummaryRow {
   earlyLeaveDays: number;
   openDays: number;
   noveltyDays?: number;
+  lunchNoveltyDays?: number;
+  totalLunchLateMinutes?: number;
   totalLateMinutes: number;
   totalEarlyLeaveMinutes: number;
   punctualityRate: number;
@@ -169,6 +173,23 @@ const OUTCOME_VARIANT: Record<
   AUSENCIA_JUSTIFICADA: "outline",
   SIN_TURNO: "secondary",
 };
+
+function lunchTimes(lunch: LunchEvaluation | null | undefined): string {
+  return lunch?.out ? `${lunch.out} – ${lunch.back ?? "…"}` : "—";
+}
+
+function LunchCell({ lunch }: { lunch: LunchEvaluation | null | undefined }) {
+  if (!lunch) return <>—</>;
+  return (
+    <div>
+      {lunch.out && <div className="tabular-nums">{lunchTimes(lunch)}</div>}
+      <div className={cn("text-xs", isLunchNovelty(lunch) ? "font-medium text-destructive" : "text-muted-foreground")}>
+        {lunch.label}
+        {lunch.excused && " (con novedad)"}
+      </div>
+    </div>
+  );
+}
 
 function OutcomeBadge({
   outcome,
@@ -217,7 +238,8 @@ function defaultRangeForKind(
     kind === "absences" ||
     kind === "lates" ||
     kind === "early_leaves" ||
-    kind === "open_days"
+    kind === "open_days" ||
+    kind === "lunch"
   ) {
     return { from: today, to: today };
   }
@@ -269,6 +291,11 @@ function ReportViewerBody({
     const allowed = new Set(outcomes);
     return dayRows.filter((r) => allowed.has(r.outcome));
   }, [dayRows, kind, outcomes]);
+
+  // Companies that do not control lunch keep the same tables and files.
+  const showLunch =
+    kind === "lunch" || (kind === "daily" && visibleDayRows.some((r) => r.lunch));
+  const summaryHasLunch = employeeRows.some((r) => (r.lunchNoveltyDays ?? 0) > 0);
 
   /** Resumen por empleado: con / sin novedad. */
   const visibleEmployeeRows = useMemo(() => {
@@ -385,6 +412,12 @@ function ReportViewerBody({
         "Salidas anticipadas": r.earlyLeaveDays,
         "Min. anticipados": r.totalEarlyLeaveMinutes,
         "Sin salida": r.openDays,
+        ...(summaryHasLunch
+          ? {
+              "Novedades de almuerzo": r.lunchNoveltyDays ?? 0,
+              "Min. tarde almuerzo": r.totalLunchLateMinutes ?? 0,
+            }
+          : {}),
         "Días con novedad": r.noveltyDays ?? 0,
         "% puntualidad": r.punctualityRate,
       }));
@@ -418,6 +451,15 @@ function ReportViewerBody({
         Estado: r.outcomeLabel,
         Novedad: r.novelty?.typeName ?? "—",
         Razón: r.novelty?.reason ?? "—",
+        ...(showLunch
+          ? {
+              "Salida a almuerzo": r.lunch?.out ?? "—",
+              "Regreso de almuerzo": r.lunch?.back ?? "—",
+              "Debía regresar": r.lunch?.due ?? "—",
+              "Min. tarde almuerzo": r.lunch?.lateMinutes ?? 0,
+              Almuerzo: r.lunch?.label ?? "—",
+            }
+          : {}),
       }));
     }
 
@@ -491,7 +533,9 @@ function ReportViewerBody({
         `${r.punctualityRate}%`,
       ]);
     } else {
-      head = [["Fecha", "Empleado", "Esperado", "Real", "Min", "Estado", "Novedad"]];
+      head = [
+        ["Fecha", "Empleado", "Esperado", "Real", "Min", "Estado", "Novedad", ...(showLunch ? ["Almuerzo"] : [])],
+      ];
       body = visibleDayRows.map((r) => {
         const expected = [r.scheduledStart, r.scheduledEnd]
           .filter(Boolean)
@@ -515,6 +559,9 @@ function ReportViewerBody({
           mins,
           r.outcomeLabel,
           r.novelty?.typeName ?? "—",
+          ...(showLunch
+            ? [r.lunch ? [r.lunch.out && lunchTimes(r.lunch), r.lunch.label].filter(Boolean).join(" · ") : "—"]
+            : []),
         ];
       });
     }
@@ -901,6 +948,7 @@ function ReportViewerBody({
                 {(kind === "lates" ||
                   kind === "early_leaves" ||
                   kind === "daily") && <TableHead>Minutos</TableHead>}
+                {showLunch && <TableHead>Almuerzo</TableHead>}
                 <TableHead>Estado</TableHead>
                 <TableHead>Novedad</TableHead>
               </TableRow>
@@ -956,6 +1004,11 @@ function ReportViewerBody({
                           tolerancia salida {r.earlyLeaveToleranceMinutes} min
                         </div>
                       )}
+                    </TableCell>
+                  )}
+                  {showLunch && (
+                    <TableCell className="text-sm">
+                      <LunchCell lunch={r.lunch} />
                     </TableCell>
                   )}
                   <TableCell>

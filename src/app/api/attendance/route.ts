@@ -17,6 +17,7 @@ import { scheduleWebhookEvent } from "@/lib/webhooks/dispatch";
 import { stringToBigint } from "@/lib/bigint";
 import { FACE_EMBEDDING_DIMENSIONS } from "@/lib/ai/pgvector";
 import { verifyEmployeePin } from "@/lib/employee-pin";
+import { describeLunchMark } from "@/lib/attendance/lunch-mark";
 import { PIN_PATTERN } from "@/lib/pin-rules";
 
 const createAttendanceSchema = z.object({
@@ -254,7 +255,8 @@ export async function POST(request: NextRequest) {
       },
     });
 
-    return NextResponse.json(result, { status: 201 });
+    const lunch = await describeLunchMark(session, result);
+    return NextResponse.json({ ...result, lunch }, { status: 201 });
   } catch (err) {
     if (err instanceof DuplicateRecordError) {
       await createAuditLog({

@@ -26,6 +26,8 @@ import {
   startFacePresenceLoop,
 } from "@/lib/ai/face-detection-loop";
 import { wasJustMarked, type JustMarked } from "@/lib/just-marked";
+import { markTitle } from "@/lib/attendance/mark-title";
+import type { LunchMoment } from "@/lib/attendance/lunch-mark";
 import { confirmFaceWithPin, usePinFallback, type PinConfirmation } from "@/lib/pin-fallback";
 import { PinPad } from "@/components/shared/pin-pad";
 import { DEFAULT_FACE_MATCH_THRESHOLD } from "@/lib/face-match-threshold";
@@ -61,7 +63,7 @@ interface FaceSearchMatch {
   branchId?: string | null;
   distance: number;
 }
-interface KioskResult { type: AttType; employee: { id: string; fullName: string; position?: string | null; photo?: string | null }; time: string; }
+interface KioskResult { type: AttType; lunch: LunchMoment | null; employee: { id: string; fullName: string; position?: string | null; photo?: string | null }; time: string; }
 
 type FaceSearchOutcome =
   | { status: "match"; match: FaceSearchMatch }
@@ -411,6 +413,7 @@ export default function KioskPage() {
 
       setResult({
         type: attType,
+        lunch: (data.lunch ?? null) as LunchMoment | null,
         employee: {
           id: matchedEmp.employeeId,
           fullName: matchedEmp.fullName,
@@ -613,7 +616,7 @@ export default function KioskPage() {
                 : <LogOutIcon className="w-8 h-8 text-orange-300 mx-auto mb-2" />}
 
               <h2 className="text-white text-2xl font-bold">
-                {result.type === "CHECK_IN" ? "Entrada registrada" : "Salida registrada"}
+                {markTitle(result.type, result.lunch)}
               </h2>
               <p className="text-white text-xl mt-2 font-semibold">{result.employee.fullName}</p>
               {result.employee.position && <p className="text-white/60 text-sm">{result.employee.position}</p>}
@@ -621,6 +624,7 @@ export default function KioskPage() {
                 result.time,
                 resolveTimeZone(branches.find((b) => b.id === branchId)?.timezone)
               )}</p>
+              {result.lunch?.due && <p className="text-white text-lg mt-1">Regrese a las {result.lunch.due}</p>}
 
               <div className="flex items-center justify-center gap-2 mt-3">
                 <CheckCircle2 className="w-5 h-5 text-green-400" />

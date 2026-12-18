@@ -8,6 +8,7 @@ import { DashboardClient } from "./dashboard-client";
 import { format } from "date-fns";
 import { es } from "date-fns/locale";
 import { loadHrEvaluations } from "@/lib/hr/load-hr-evaluations";
+import { isLunchNovelty } from "@/lib/attendance/lunch";
 import { serializeRecords } from "@/lib/bigint";
 import {
   addDaysToDateKey,
@@ -199,6 +200,8 @@ export default async function DashboardPage() {
       outcome: r.outcome,
       outcomeLabel: r.outcomeLabel,
       noveltyName: r.novelty?.typeName ?? null,
+      lunchLabel:
+        r.lunch && (isLunchNovelty(r.lunch) || r.lunch.status === "OUT") ? r.lunch.label : null,
     })),
     totalRows: workDayEvals.length,
   };

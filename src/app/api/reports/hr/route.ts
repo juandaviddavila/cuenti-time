@@ -10,6 +10,7 @@ const reportSchema = z.enum([
   "lates",
   "early_leaves",
   "open_days",
+  "lunch",
   "employee_summary",
   "branch_summary",
   "daily",
@@ -31,7 +32,7 @@ export async function GET(request: NextRequest) {
     return NextResponse.json(
       {
         error:
-          "Parámetro report inválido. Use: absences|lates|early_leaves|open_days|employee_summary|branch_summary|daily",
+          "Parámetro report inválido. Use: absences|lates|early_leaves|open_days|lunch|employee_summary|branch_summary|daily",
       },
       { status: 400 }
     );

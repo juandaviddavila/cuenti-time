@@ -102,6 +102,7 @@ export async function GET(request: NextRequest) {
         scheduledStart: r.scheduledStart,
         scheduledEnd: r.scheduledEnd,
         novelty: r.novelty,
+        lunch: r.lunch,
       };
     });
 

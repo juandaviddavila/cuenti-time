@@ -247,7 +247,7 @@ paths:
           required: true
           schema:
             type: string
-            enum: [absences, lates, early_leaves, open_days, employee_summary, branch_summary, daily]
+            enum: [absences, lates, early_leaves, open_days, lunch, employee_summary, branch_summary, daily]
         - name: from
           in: query
           schema: { type: string, format: date }

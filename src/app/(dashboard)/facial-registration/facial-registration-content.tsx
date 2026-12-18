@@ -31,6 +31,8 @@ import {
   startFacePresenceLoop,
 } from "@/lib/ai/face-detection-loop";
 import { wasJustMarked, type JustMarked } from "@/lib/just-marked";
+import { markTitle } from "@/lib/attendance/mark-title";
+import type { LunchMoment } from "@/lib/attendance/lunch-mark";
 import { confirmFaceWithPin, usePinFallback, type PinConfirmation } from "@/lib/pin-fallback";
 import { PinPad } from "@/components/shared/pin-pad";
 import { DEFAULT_FACE_MATCH_THRESHOLD } from "@/lib/face-match-threshold";
@@ -153,6 +155,7 @@ function FacialRegistrationContent() {
   const [registeredFaceCount, setRegisteredFaceCount] = useState<number | null>(null);
   const [scanMessage, setScanMessage] = useState("Inicializando reconocimiento...");
   const [attendanceType, setAttendanceType] = useState<AttendanceMarkType | null>(null);
+  const [lunchMoment, setLunchMoment] = useState<LunchMoment | null>(null);
   const [resetCountdown, setResetCountdown] = useState(0);
 
   employeeRef.current = employee;
@@ -486,8 +489,8 @@ function FacialRegistrationContent() {
       throw new Error(err.error ?? "Error al registrar marcación");
     }
 
-    const data = await res.json() as { type?: AttendanceMarkType };
-    return data.type ?? decision.type;
+    const data = await res.json() as { type?: AttendanceMarkType; lunch?: LunchMoment | null };
+    return { type: data.type ?? decision.type, lunch: data.lunch ?? null };
   }
 
   const resumeSoftRetry = useCallback((message: string) => {
@@ -597,12 +600,13 @@ function FacialRegistrationContent() {
     setProgress(60);
     setProgressLabel("Registrando asistencia...");
     try {
-      const markType = await createAttendanceRecord(identified, pinConfirmation);
+      const { type: markType, lunch } = await createAttendanceRecord(identified, pinConfirmation);
       justMarkedRef.current = { employeeId: identified.id, at: Date.now() };
       setAttendanceType(markType);
+      setLunchMoment(lunch);
       setProgress(100);
       setPhase("success");
-      toast.success(`${markType === "CHECK_IN" ? "Entrada" : "Salida"} registrada: ${identified.fullName}`);
+      toast.success(`${markTitle(markType, lunch)}: ${identified.fullName}`);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : "Error al registrar asistencia");
       setPhase("error");
@@ -645,6 +649,7 @@ function FacialRegistrationContent() {
     setCapturedPhoto(null);
     setErrorMsg("");
     setAttendanceType(null);
+    setLunchMoment(null);
     setResetCountdown(0);
     setEmployee(employeeId ? employee : null);
     processingRef.current = false;
@@ -821,9 +826,10 @@ function FacialRegistrationContent() {
               </div>
             </div>
             <p className="text-white text-lg font-bold">
-              {attendanceType ? (attendanceType === "CHECK_IN" ? "¡Entrada registrada!" : "¡Salida registrada!") : "¡Registrado!"}
+              {attendanceType ? `¡${markTitle(attendanceType, lunchMoment)}!` : "¡Registrado!"}
             </p>
             <p className="text-green-200 text-sm">{employee?.fullName}</p>
+            {lunchMoment?.due && <p className="text-white text-sm">Regrese a las {lunchMoment.due}</p>}
             {attendanceType && (
               <p className="text-green-100/70 text-xs">
                 {new Date().toLocaleTimeString("es-CO", {

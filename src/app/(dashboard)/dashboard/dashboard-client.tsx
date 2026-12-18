@@ -76,6 +76,8 @@ interface DailyQuickRow {
   outcome: DayOutcome;
   outcomeLabel: string;
   noveltyName: string | null;
+  /** Lunch problem, or "En almuerzo". */
+  lunchLabel: string | null;
 }
 
 interface DailyQuickReport {
@@ -388,6 +390,9 @@ export function DashboardClient({
                           <Badge variant={OUTCOME_VARIANT[r.outcome]}>
                             {r.outcomeLabel}
                           </Badge>
+                          {r.lunchLabel ? (
+                            <span className="mt-1 block text-xs text-muted-foreground">{r.lunchLabel}</span>
+                          ) : null}
                         </TableCell>
                       </TableRow>
                     ))}
