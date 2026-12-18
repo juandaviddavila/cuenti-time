@@ -1,3 +1,4 @@
+import { evaluateLunch, isLunchNovelty, type LunchEvaluation, type PresenceSpan } from "@/lib/attendance/lunch";
 import { groupWorkdays, pairSessions, type PairingMark } from "@/lib/attendance/pairing";
 import {
   getShiftEndTime,
@@ -105,6 +106,8 @@ export interface DayEvaluation {
     excusesEarlyLeave: boolean;
   } | null;
   isWorkDay: boolean;
+  /** Null when the shift has no lunch control or there is nothing to report. */
+  lunch: LunchEvaluation | null;
 }
 
 function noveltyScopeScore(n: NoveltyInput): number {
@@ -183,6 +186,8 @@ function resolveNoveltiesForDay(
 export interface DayMarks {
   checkIn: AttendanceMark | null;
   checkOut: AttendanceMark | null;
+  /** Every stay of the day, in order. */
+  spans: PresenceSpan[];
 }
 
 /**
@@ -220,12 +225,39 @@ function buildDayMarks(
       (a, b) => a.entry.recordedAt.getTime() - b.entry.recordedAt.getTime()
     );
     // The day stays open when its latest entry has no exit.
-    days.set(day, { checkIn: ordered[0].entry, checkOut: ordered[ordered.length - 1].exit });
+    days.set(day, {
+      checkIn: ordered[0].entry,
+      checkOut: ordered[ordered.length - 1].exit,
+      spans: ordered.map(({ entry, exit }) => ({
+        start: entry.recordedAt,
+        end: exit?.recordedAt ?? null,
+      })),
+    });
   }
   for (const [day, mark] of Array.from(loneExits.entries())) {
-    if (!days.has(day)) days.set(day, { checkIn: null, checkOut: mark });
+    if (!days.has(day)) days.set(day, { checkIn: null, checkOut: mark, spans: [] });
   }
   return days;
+}
+
+/** Every fault of the lunch has to be covered by the novelties of the day. */
+function lunchIsExcused(
+  lunch: LunchEvaluation,
+  excuses: { excusesLate: boolean; excusesEarlyLeave: boolean; countsAsAbsence: boolean }
+): boolean {
+  switch (lunch.status) {
+    case "LATE_RETURN":
+      return excuses.excusesLate;
+    case "LEFT_EARLY":
+    case "NOT_RETURNED":
+      return excuses.excusesEarlyLeave;
+    case "LEFT_EARLY_AND_LATE":
+      return excuses.excusesLate && excuses.excusesEarlyLeave;
+    case "NOT_MARKED":
+      return excuses.countsAsAbsence;
+    default:
+      return false;
+  }
 }
 
 export function evaluateEmployeeDay(params: {
@@ -239,6 +271,7 @@ export function evaluateEmployeeDay(params: {
   novelties: NoveltyInput[];
   toleranceMinutes: number;
   earlyLeaveToleranceMinutes?: number;
+  now?: Date;
 }): DayEvaluation {
   const {
     employee,
@@ -284,7 +317,19 @@ export function evaluateEmployeeDay(params: {
       timeZone
     );
   const checkInRec = dayMarks.get(day)?.checkIn ?? null;
-  const checkOutRec = dayMarks.get(day)?.checkOut ?? null;
+  const evaluatedLunch = evaluateLunch({
+    shift,
+    workDate: day,
+    timeZone,
+    scheduledStart,
+    scheduledEnd,
+    spans: dayMarks.get(day)?.spans ?? [],
+    earlyLeaveToleranceMinutes,
+    now: params.now ?? new Date(),
+  });
+  // Somebody at lunch has not finished the day: that exit is not the closing one.
+  const checkOutRec =
+    evaluatedLunch?.status === "OUT" ? null : dayMarks.get(day)?.checkOut ?? null;
 
   const checkIn = checkInRec
     ? formatTimeInZone(checkInRec.recordedAt, timeZone)
@@ -300,6 +345,10 @@ export function evaluateEmployeeDay(params: {
   const excusesLate = Boolean(resolved?.excusesLate);
   const excusesEarlyLeave = Boolean(resolved?.excusesEarlyLeave);
   const countsAsAbsence = Boolean(resolved?.countsAsAbsence);
+  const lunch = evaluatedLunch && {
+    ...evaluatedLunch,
+    excused: lunchIsExcused(evaluatedLunch, { excusesLate, excusesEarlyLeave, countsAsAbsence }),
+  };
 
   if (!isWorkDay) {
     outcome = "SIN_TURNO";
@@ -384,6 +433,7 @@ export function evaluateEmployeeDay(params: {
         }
       : null,
     isWorkDay,
+    lunch,
   };
 }
 
@@ -398,6 +448,7 @@ export function evaluatePeriod(params: {
   earlyLeaveToleranceByCompany?: Map<string, number>;
   defaultTolerance?: number;
   defaultEarlyLeaveTolerance?: number;
+  now?: Date;
 }): DayEvaluation[] {
   const {
     employees,
@@ -438,6 +489,7 @@ export function evaluatePeriod(params: {
           novelties,
           toleranceMinutes: tolerance,
           earlyLeaveToleranceMinutes: earlyTolerance,
+          now: params.now,
         })
       );
     }
@@ -450,6 +502,7 @@ export type HrReportKind =
   | "lates"
   | "early_leaves"
   | "open_days"
+  | "lunch"
   | "employee_summary"
   | "branch_summary"
   | "daily";
@@ -486,6 +539,8 @@ export function filterEvaluationsForReport(
       );
     case "open_days":
       return workDays.filter((r) => r.outcome === "SIN_SALIDA");
+    case "lunch":
+      return workDays.filter((r) => isLunchNovelty(r.lunch));
     case "daily":
       return workDays;
     default:
@@ -506,6 +561,9 @@ export interface EmployeeSummary {
   lateDays: number;
   earlyLeaveDays: number;
   openDays: number;
+  /** Days with a lunch problem, and minutes late coming back. */
+  lunchNoveltyDays: number;
+  totalLunchLateMinutes: number;
   /** Días con irregularidad (ausencia, tarde, salida anticipada, sin salida o incidencia). */
   noveltyDays: number;
   totalLateMinutes: number;
@@ -571,6 +629,8 @@ export function summarizeByEmployee(rows: DayEvaluation[]): EmployeeSummary[] {
         lateDays: 0,
         earlyLeaveDays: 0,
         openDays: 0,
+        lunchNoveltyDays: 0,
+        totalLunchLateMinutes: 0,
         noveltyDays: 0,
         totalLateMinutes: 0,
         totalEarlyLeaveMinutes: 0,
@@ -591,7 +651,12 @@ export function summarizeByEmployee(rows: DayEvaluation[]): EmployeeSummary[] {
       s.totalEarlyLeaveMinutes += r.earlyLeaveMinutes;
     }
     if (r.outcome === "SIN_SALIDA") s.openDays += 1;
-    if (isNoveltyOutcome(r.outcome) || r.novelty) s.noveltyDays += 1;
+    const lunchNovelty = isLunchNovelty(r.lunch);
+    if (lunchNovelty) {
+      s.lunchNoveltyDays += 1;
+      s.totalLunchLateMinutes += r.lunch?.lateMinutes ?? 0;
+    }
+    if (isNoveltyOutcome(r.outcome) || r.novelty || lunchNovelty) s.noveltyDays += 1;
   }
 
   return Array.from(map.values())

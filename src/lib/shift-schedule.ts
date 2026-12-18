@@ -1,3 +1,4 @@
+import type { ShiftLunchFields } from "@/lib/attendance/lunch";
 import {
   addDaysToDateKey,
   calendarDateKey,
@@ -28,7 +29,7 @@ const DAY_END_FIELDS = {
 
 export type ShiftDayKey = keyof typeof DAY_START_FIELDS;
 
-export interface ShiftScheduleLike {
+export interface ShiftScheduleLike extends ShiftLunchFields {
   mondayStart?: string | null;
   mondayEnd?: string | null;
   tuesdayStart?: string | null;

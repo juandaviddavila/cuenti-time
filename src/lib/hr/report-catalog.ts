@@ -6,6 +6,7 @@ import {
   LogOut,
   Sun,
   Users,
+  UtensilsCrossed,
   type LucideIcon,
 } from "lucide-react";
 import type { HrReportKind } from "@/lib/hr/day-evaluation";
@@ -16,6 +17,7 @@ export type ReportSlug =
   | "lates"
   | "early-leaves"
   | "open-days"
+  | "lunch"
   | "employee-summary"
   | "branch-summary"
   | "daily";
@@ -68,6 +70,15 @@ export const REPORT_CATALOG: ReportCatalogItem[] = [
     href: "/reports/open-days",
   },
   {
+    slug: "lunch",
+    kind: "lunch",
+    title: "¿Cómo van los almuerzos?",
+    question: "Novedades de almuerzo",
+    description: "Quién volvió tarde, salió antes o no regresó, según el almuerzo del turno.",
+    icon: UtensilsCrossed,
+    href: "/reports/lunch",
+  },
+  {
     slug: "employee-summary",
     kind: "employee_summary",
     title: "Resumen por empleado",
@@ -111,6 +122,7 @@ export const EMPTY_REPORT_MESSAGES: Record<HrReportKind, string> = {
   lates: "Sin tardanzas en el período",
   early_leaves: "Sin salidas anticipadas en el período",
   open_days: "Todos cerraron el día en el período",
+  lunch: "Sin novedades de almuerzo en el período",
   employee_summary: "Sin datos de empleados en el período",
   branch_summary: "Sin datos de sucursales en el período",
   daily: "Sin días laborales en el período",

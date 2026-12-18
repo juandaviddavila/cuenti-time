@@ -131,6 +131,16 @@ model Shift {
   saturdayEnd   String?
   sundayStart   String?
   sundayEnd     String?
+  /// FLEXIBLE (only the duration counts) | STRICT (fixed return time) | null = no lunch control
+  lunchMode            String?
+  lunchStart           String?
+  lunchEnd             String?
+  /// Optional second lunch time; each person uses either.
+  lunchAltStart        String?
+  lunchAltEnd          String?
+  lunchReturnTolerance Int      @default(10)
+  lunchEarlyTolerance  Int      @default(10)
+  lunchRequired        Boolean  @default(false)
   active        Boolean         @default(true)
   createdAt     DateTime        @default(now())
   updatedAt     DateTime        @updatedAt
