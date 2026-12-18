@@ -4,7 +4,7 @@ import { prisma } from "@/lib/prisma";
 import { requireSession } from "@/lib/server-auth";
 import { createAuditLog } from "@/lib/audit";
 import { stringToBigint } from "@/lib/bigint";
-import { lunchFields, refineLunch } from "@/lib/schemas/lunch";
+import { lunchFields, lunchProblems } from "@/lib/schemas/lunch";
 
 const timePattern = /^([01]\d|2[0-3]):([0-5]\d)$/;
 
@@ -26,7 +26,7 @@ const updateShiftSchema = z.object({
   sundayEnd: z.string().regex(timePattern).optional().nullable(),
   ...lunchFields,
   active: z.boolean().optional(),
-}).superRefine(refineLunch);
+});
 
 type RouteParams = { params: { id: string } };
 
@@ -62,6 +62,16 @@ export async function PUT(request: NextRequest, { params }: RouteParams) {
   if (!parsed.success) return NextResponse.json({ error: "Datos inválidos", details: parsed.error.flatten().fieldErrors }, { status: 400 });
   const shift = await getShiftIfAllowed(stringToBigint(params.id), session);
   if (!shift) return NextResponse.json({ error: "Turno no encontrado" }, { status: 404 });
+  // Checked on the final result: a partial update must not leave a broken lunch.
+  if (Object.keys(lunchFields).some((field) => field in parsed.data)) {
+    const [problem] = lunchProblems({ ...shift, ...parsed.data });
+    if (problem) {
+      return NextResponse.json(
+        { error: problem.message, details: { [problem.path]: [problem.message] } },
+        { status: 400 }
+      );
+    }
+  }
   try {
     const oldValues = { name: shift.name, active: shift.active };
     const updated = await prisma.shift.update({ where: { id: stringToBigint(params.id) }, data: parsed.data });

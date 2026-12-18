@@ -58,14 +58,16 @@ export interface PresenceSpan {
 }
 
 const DEFAULT_TOLERANCE = 10;
-/** An exit this long before the first lunch time can still be lunch. */
-const ZONE_BEFORE_MINUTES = 60;
-/** Same after the last one. */
-const ZONE_AFTER_MINUTES = 120;
-/** Outside the lunch times, a shorter absence is just a short exit. */
-const MIN_OUTSIDE_MINUTES = 20;
+/** An exit up to this long before the first lunch time, or after the last, can be lunch. */
+const ZONE_MINUTES = 60;
+/** A shorter absence is a pause, not a lunch. */
+const MIN_LUNCH_MINUTES = 15;
+/** Away from the lunch times, only an absence about as long as a lunch counts. */
+const LUNCH_LIKE_SHARE = 0.75;
 /** A "return" this close to the end of the shift is more likely the exit. */
 const INVERTED_NEAR_END_MINUTES = 60;
+/** Nor is one this late taken for a return until the day confirms it with an exit. */
+const INVERTED_OVER_MINUTES = 60;
 
 const TIME_RE = /^\d{2}:\d{2}$/;
 const MINUTE_MS = 60_000;
@@ -149,6 +151,20 @@ export function isLunchNovelty(lunch: LunchEvaluation | null | undefined): boole
   return Boolean(lunch) && !lunch?.excused && lunch?.status !== "ON_TIME" && lunch?.status !== "OUT";
 }
 
+/** Joins stays separated by a pause too short to be lunch. */
+function joinPauses(spans: readonly PresenceSpan[], minMinutes: number): PresenceSpan[] {
+  const joined: PresenceSpan[] = [];
+  for (const span of spans) {
+    const previous = joined[joined.length - 1];
+    if (previous?.end && minutesBetween(previous.end, span.start) < minMinutes) {
+      joined[joined.length - 1] = { start: previous.start, end: span.end };
+    } else {
+      joined.push(span);
+    }
+  }
+  return joined;
+}
+
 /** Null when the shift has no lunch that day, or there is nothing to say. */
 export function evaluateLunch(params: {
   shift: ShiftLunchFields | null;
@@ -161,21 +177,23 @@ export function evaluateLunch(params: {
   earlyLeaveToleranceMinutes: number;
   now: Date;
 }): LunchEvaluation | null {
-  const { shift, workDate, timeZone, scheduledStart, scheduledEnd, spans, now } = params;
+  const { shift, workDate, timeZone, scheduledStart, scheduledEnd, now } = params;
   const mode = shift?.lunchMode;
   if (!shift || !scheduledStart || !scheduledEnd || (mode !== "FLEXIBLE" && mode !== "STRICT")) {
     return null;
   }
   const windows = lunchWindows({ shift, workDate, timeZone, scheduledStart, scheduledEnd });
-  if (windows.length === 0 || spans.length === 0) return null;
+  if (windows.length === 0 || params.spans.length === 0) return null;
+  const shortest = Math.min(...windows.map((w) => minutesBetween(w.start, w.end)));
+  const spans = joinPauses(params.spans, Math.min(MIN_LUNCH_MINUTES, shortest / 2));
 
   const returnTolerance = shift.lunchReturnTolerance ?? DEFAULT_TOLERANCE;
   const earlyTolerance = shift.lunchEarlyTolerance ?? DEFAULT_TOLERANCE;
   const first = windows[0];
   const last = windows[windows.length - 1];
-  const zoneStart = first.start.getTime() - ZONE_BEFORE_MINUTES * MINUTE_MS;
-  const zoneEnd = last.end.getTime() + ZONE_AFTER_MINUTES * MINUTE_MS;
-  const inZone = (out: Date) => out.getTime() >= zoneStart && out.getTime() <= zoneEnd;
+  const within = (out: Date, beforeMinutes: number, afterMinutes: number) =>
+    out.getTime() >= first.start.getTime() - beforeMinutes * MINUTE_MS &&
+    out.getTime() < last.end.getTime() + afterMinutes * MINUTE_MS;
   const shiftEnd = zonedDateTimeToUtc(
     scheduledEnd <= scheduledStart ? addDaysToDateKey(workDate, 1) : workDate,
     scheduledEnd,
@@ -203,10 +221,13 @@ export function evaluateLunch(params: {
     };
   };
 
+  const chosenFor = (out: Date): LunchWindow => {
+    const limit = out.getTime() + earlyTolerance * MINUTE_MS;
+    return [...windows].reverse().find((w) => w.start.getTime() <= limit) ?? first;
+  };
   /** Return time: fixed in strict mode, the same duration in flexible mode. */
   const dueAfter = (out: Date): Date => {
-    const limit = out.getTime() + earlyTolerance * MINUTE_MS;
-    const chosen = [...windows].reverse().find((w) => w.start.getTime() <= limit) ?? first;
+    const chosen = chosenFor(out);
     return mode === "STRICT"
       ? chosen.end
       : new Date(out.getTime() + (chosen.end.getTime() - chosen.start.getTime()));
@@ -221,9 +242,13 @@ export function evaluateLunch(params: {
       const next = spans[index + 1];
       if (!span.end || !next) return [];
       const overlap = overlapMs(span.end, next.start, windows);
+      const away = minutesBetween(span.end, next.start);
+      const option = chosenFor(span.end);
+      // When in doubt it is not lunch: a wrong accusation is the worst mistake.
       const isLunch =
-        overlap > 0 ||
-        (inZone(span.end) && minutesBetween(span.end, next.start) >= MIN_OUTSIDE_MINUTES);
+        within(span.end, ZONE_MINUTES, ZONE_MINUTES) &&
+        (overlap >= (away * MINUTE_MS) / 2 ||
+          away >= minutesBetween(option.start, option.end) * LUNCH_LIKE_SHARE);
       return isLunch ? [{ out: span.end, back: next.start, next, overlap }] : [];
     })
     .sort((a, b) => b.overlap - a.overlap || a.out.getTime() - b.out.getTime())[0];
@@ -232,9 +257,11 @@ export function evaluateLunch(params: {
     const { out, back, next } = lunch;
     const due = dueAfter(out);
     const nearEnd = shiftEnd.getTime() - INVERTED_NEAR_END_MINUTES * MINUTE_MS;
-    if (!next.end && back.getTime() >= nearEnd) return build("REVIEW", out, back, { due });
-
     const over = minutesBetween(due, back);
+    if (!next.end && (back.getTime() >= nearEnd || over > INVERTED_OVER_MINUTES)) {
+      return build("REVIEW", out, back, { due });
+    }
+
     const lateMinutes = over > returnTolerance ? over : 0;
     const earlyMinutes = earlyOf(out);
     const status: LunchStatus =
@@ -252,13 +279,16 @@ export function evaluateLunch(params: {
   if (!closing) return null;
   const leftBeforeEnd =
     closing.getTime() < shiftEnd.getTime() - params.earlyLeaveToleranceMinutes * MINUTE_MS;
-  if (leftBeforeEnd && inZone(closing)) {
+  if (leftBeforeEnd && within(closing, ZONE_MINUTES, ZONE_MINUTES)) {
     const due = dueAfter(closing);
-    const waiting = now.getTime() <= due.getTime() + returnTolerance * MINUTE_MS;
-    return build(waiting ? "OUT" : "NOT_RETURNED", closing, null, {
-      due,
-      earlyMinutes: earlyOf(closing),
-    });
+    const extra = { due, earlyMinutes: earlyOf(closing) };
+    if (now.getTime() <= due.getTime() + returnTolerance * MINUTE_MS) {
+      return build("OUT", closing, null, extra);
+    }
+    // Outside the lunch times it is an ordinary early exit, already reported as such.
+    return within(closing, earlyTolerance, 0)
+      ? build("NOT_RETURNED", closing, null, extra)
+      : null;
   }
 
   // Only somebody who was inside during every lunch time skipped the mark.

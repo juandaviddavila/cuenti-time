@@ -89,10 +89,31 @@ describe("lunch: limits", () => {
   it("does not take other exits for lunch", () => {
     assert.equal(lunchOf(STRICT, FULL("09:30", "10:30")), null);
     assert.equal(lunchOf(STRICT, FULL("11:10", "11:20")), null);
+    assert.equal(lunchOf(STRICT, FULL("11:05", "11:30")), null);
+    assert.equal(lunchOf(STRICT, FULL("11:00", "11:30")), null);
+    assert.equal(lunchOf(STRICT, FULL("11:40", "12:02")), null);
+    assert.equal(lunchOf(STRICT, FULL("10:00", "12:05")), null);
+    assert.equal(lunchOf(FLEXIBLE, FULL("15:00", "16:30")), null);
+    assert.equal(lunchOf(STRICT, FULL("14:20", "14:40")), null);
     assert.deepEqual(
       lunchOf(STRICT, ["08:00", "09:30", "10:00", "12:00", "13:00", "15:00", "15:30", "17:00"]),
       ["ON_TIME", 0, 0]
     );
+  });
+
+  it("a short pause does not replace a mandatory lunch", () => {
+    const required = { ...STRICT, lunchRequired: true };
+    assert.deepEqual(lunchOf(required, FULL("12:10", "12:15")), ["NOT_MARKED", 0, 0]);
+    assert.equal(lunchOf(STRICT, FULL("12:10", "12:15")), null);
+  });
+
+  it("going home for good is only a missing return at lunch time", () => {
+    for (const shift of [STRICT, FLEXIBLE]) {
+      assert.equal(lunchOf(shift, ["08:00", "15:30"]), null);
+      assert.equal(lunchOf(shift, ["08:00", "14:30"]), null);
+      assert.equal(lunchOf(shift, ["08:00", "11:20"]), null);
+      assert.equal(day(shift, ["08:00", "13:30"]).lunch?.status, "NOT_RETURNED");
+    }
   });
 
   it("only exists on days whose schedule contains it", () => {
@@ -121,6 +142,10 @@ describe("lunch: during the day", () => {
     // Nobody marked the exit at 12:00: the return became an exit and the exit an entry.
     const row = day(STRICT, ["08:00", "13:00", "17:00"]);
     assert.deepEqual([row.lunch?.status, row.lunch?.lateMinutes], ["REVIEW", 0]);
+    // Nobody marked the return: the exit at 15:30 became an entry.
+    assert.deepEqual(lunchOf(FLEXIBLE, ["08:00", "12:00", "15:30"]), ["REVIEW", 0, 0]);
+    // A day closed with its exit does confirm the delay.
+    assert.deepEqual(lunchOf(FLEXIBLE, ["08:00", "12:00", "15:30", "17:00"]), ["LATE_RETURN", 150, 0]);
   });
 });
 
