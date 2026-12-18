@@ -104,6 +104,8 @@ export function decideFaceMatch(input: {
   );
   if (
     !input.strict &&
+    // A company that chose a stricter threshold keeps it exactly.
+    companyThreshold >= DEFAULT_FACE_MATCH_THRESHOLD &&
     best < clearGapLimit &&
     second != null &&
     second - best >= FACE_MATCH_CLEAR_GAP

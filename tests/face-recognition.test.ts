@@ -64,6 +64,7 @@ describe("match decision", () => {
 
   it("respects a stricter company threshold", () => {
     assert.equal(decide(0.5, 0.95, 0.3).ok, false);
+    assert.equal(decide(0.4, 0.95, 0.3).ok, false);
   });
 
   it("can require the strict rule, as duplicate checks do", () => {
