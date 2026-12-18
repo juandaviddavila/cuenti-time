@@ -44,7 +44,12 @@ const nextConfig = {
     ];
   },
   // Evita EMFILE de inotify: polling + ignorar árboles pesados.
-  webpack: (config, { dev }) => {
+  webpack: (config, { dev, isServer }) => {
+    if (isServer) {
+      // Browser-only library: evaluating it during SSR throws
+      // "TextEncoder is not a constructor" and breaks every page that imports it.
+      config.resolve.alias["@vladmandic/face-api"] = false;
+    }
     if (dev) {
       config.watchOptions = {
         ...config.watchOptions,
