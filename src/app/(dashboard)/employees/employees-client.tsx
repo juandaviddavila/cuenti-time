@@ -8,7 +8,7 @@ import { z } from "zod";
 import { toast } from "sonner";
 import {
   Plus, Search, Camera, Edit, ToggleLeft, ToggleRight, Users, ImageIcon,
-  Clock, Trash2,
+  Clock, Trash2, KeyRound,
 } from "lucide-react";
 import { PageHeader } from "@/components/shared/page-header";
 import { EmptyState } from "@/components/shared/empty-state";
@@ -25,6 +25,7 @@ import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage } from "
 import { Separator } from "@/components/ui/separator";
 import { PhotoCaptureModal } from "@/components/shared/photo-capture-modal";
 import { EmployeeFaceRegistrationDialog } from "@/components/shared/employee-face-registration-dialog";
+import { EmployeePinDialog } from "@/components/shared/employee-pin-dialog";
 import {
   UpgradePlanDialog,
   isEmployeeSlotLimitError,
@@ -41,7 +42,7 @@ interface EmployeeRow {
   id: string; companyId: string; branchId: string; branchName: string;
   fullName: string; documentType: DocumentType; documentNumber: string;
   positionId?: string; positionName?: string; email?: string; phone?: string; photo?: string;
-  status: Status; faceRegistered: boolean; faceRegisteredAt?: string;
+  status: Status; faceRegistered: boolean; faceRegisteredAt?: string; hasPin?: boolean;
   hireDate?: string; internalCode?: string; createdAt: string; updatedAt: string;
 }
 interface Props {
@@ -109,6 +110,7 @@ export function EmployeesClient({ companyId, userRole, employees: initialEmploye
   const [photoPreview, setPhotoPreview] = useState<string | null>(null);
   const [photoModalOpen, setPhotoModalOpen] = useState(false);
   const [faceEmployee, setFaceEmployee] = useState<EmployeeRow | null>(null);
+  const [pinEmployee, setPinEmployee] = useState<EmployeeRow | null>(null);
   const [upgradeOpen, setUpgradeOpen] = useState(false);
   const [quotaInfo, setQuotaInfo] = useState<{
     maxEmployees: number;
@@ -370,6 +372,9 @@ export function EmployeesClient({ companyId, userRole, employees: initialEmploye
                           <Camera className="w-4 h-4" />
                         </Button>
                         {canEdit && <>
+                          <Button variant="ghost" size="sm" onClick={() => setPinEmployee(emp)} title={emp.hasPin ? "Cambiar PIN" : "Asignar PIN"} aria-label={`${emp.hasPin ? "Cambiar" : "Asignar"} PIN de ${emp.fullName}`}>
+                            <KeyRound className={emp.hasPin ? "w-4 h-4 text-green-500" : "w-4 h-4 text-muted-foreground"} />
+                          </Button>
                           <Button variant="ghost" size="sm" onClick={() => openEdit(emp)} title="Editar"><Edit className="w-4 h-4" /></Button>
                           <Button variant="ghost" size="sm" onClick={() => toggleStatus(emp)} title={emp.status === "ACTIVE" ? "Desactivar" : "Activar"}>
                             {emp.status === "ACTIVE" ? <ToggleRight className="w-4 h-4 text-green-500" /> : <ToggleLeft className="w-4 h-4 text-muted-foreground" />}
@@ -409,6 +414,11 @@ export function EmployeesClient({ companyId, userRole, employees: initialEmploye
                       <Camera className="w-4 h-4" />
                     </Button>
                     {canEdit && <Button variant="ghost" size="sm" onClick={() => openEdit(emp)}><Edit className="w-4 h-4" /></Button>}
+                    {canEdit && (
+                      <Button variant="ghost" size="sm" onClick={() => setPinEmployee(emp)} aria-label={`${emp.hasPin ? "Cambiar" : "Asignar"} PIN de ${emp.fullName}`}>
+                        <KeyRound className={emp.hasPin ? "w-4 h-4 text-green-500" : "w-4 h-4 text-muted-foreground"} />
+                      </Button>
+                    )}
                   </div>
                 </div>
               </CardContent></Card>
@@ -546,6 +556,14 @@ export function EmployeesClient({ companyId, userRole, employees: initialEmploye
           </Form>
         </DialogContent>
       </Dialog>
+
+      <EmployeePinDialog
+        employee={pinEmployee}
+        onClose={() => setPinEmployee(null)}
+        onChange={(employeeId, hasPin) =>
+          setEmployees((prev) => prev.map((e) => (e.id === employeeId ? { ...e, hasPin } : e)))
+        }
+      />
 
       <EmployeeFaceRegistrationDialog
         open={!!faceEmployee}

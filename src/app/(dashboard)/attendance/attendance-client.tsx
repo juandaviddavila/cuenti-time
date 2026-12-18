@@ -14,6 +14,7 @@ import { toast } from "sonner";
 import { PageHeader } from "@/components/shared/page-header";
 import { StatusBadge } from "@/components/shared/status-badge";
 import { CountMarkConfirmation } from "@/components/shared/count-mark-confirmation";
+import { PinEvidenceBadge } from "@/components/shared/pin-evidence-badge";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
@@ -78,6 +79,7 @@ interface AttendanceRow {
   countsTowardHours: boolean;
   confidenceScore?: number;
   isManual: boolean;
+  confirmedWithPin: boolean;
   notes?: string;
 }
 
@@ -416,6 +418,9 @@ export function AttendanceClient({ records: initialRecords, stats, userRole }: P
                     )}
                   </TableCell>
                   <TableCell>
+                    {r.confirmedWithPin && canManage && (
+                      <PinEvidenceBadge attendanceId={r.id} employeeName={r.employeeName} employeePhoto={r.employeePhoto} />
+                    )}
                     {r.isManual && (
                       <Badge
                         variant="outline"
@@ -473,6 +478,9 @@ export function AttendanceClient({ records: initialRecords, stats, userRole }: P
                           </Badge>
                         );
                       })()}
+                      {r.confirmedWithPin && canManage && (
+                        <PinEvidenceBadge attendanceId={r.id} employeeName={r.employeeName} employeePhoto={r.employeePhoto} />
+                      )}
                       {r.isManual && (
                         <Badge
                           variant="outline"

@@ -17,8 +17,18 @@ import {
   toFivePoints,
   type Point,
 } from "@/lib/ai/face-align";
-import { evaluateAlignedFace, type ExpectedTurn } from "@/lib/ai/face-quality";
-import type { FacePresence } from "@/lib/ai/mediapipe-face";
+import {
+  evaluateAlignedFace,
+  evaluateIdentificationFrame,
+  type ExpectedTurn,
+} from "@/lib/ai/face-quality";
+import {
+  detectMediaPipePresence,
+  discardMediaPipe,
+  isMediaPipeLoaded,
+  loadMediaPipeFace,
+  type FacePresence,
+} from "@/lib/ai/mediapipe-face";
 
 let modelsLoaded = false;
 let faceApiLoaded = false;
@@ -35,11 +45,9 @@ interface TensorFlowBackend {
 async function loadFaceApiDetector(): Promise<void> {
   if (faceApiLoaded) return;
   const tf = faceapi.tf as unknown as TensorFlowBackend;
-  try {
-    await tf.setBackend("webgl");
-  } catch {
-    await tf.setBackend("cpu");
-  }
+  // setBackend resolves to false, instead of throwing, when WebGL is missing.
+  const hasWebgl = await tf.setBackend("webgl").catch(() => false);
+  if (!hasWebgl) await tf.setBackend("cpu");
   await tf.ready();
   await Promise.all([
     faceapi.nets.tinyFaceDetector.loadFromUri(MODEL_URL),
@@ -66,8 +74,11 @@ function snapshotForDetector(
 
 const MIN_FACE_BOX_PX = 60;
 const MIN_IDENTITY_BOX_PX = 90;
-/** Dos embeddings seguidos más cerca que esto = cara ya quieta. */
-const STABLE_PAIR_DISTANCE = 0.2;
+/**
+ * Two consecutive frames closer than this are the same person. Different people
+ * stay above ~0.58, so a frame of somebody else can never complete the pair.
+ */
+const STABLE_PAIR_DISTANCE = 0.35;
 const MIN_IDENTITY_AREA_RATIO = 0.03;
 
 function wait(ms: number): Promise<void> {
@@ -86,6 +97,32 @@ function frameSize(
     return { width: input.naturalWidth, height: input.naturalHeight };
   }
   return { width: input.width, height: input.height };
+}
+
+/** MediaPipe is the main detector; TinyFace only covers devices where it fails. */
+async function detectPresence(
+  input: HTMLVideoElement | HTMLCanvasElement | HTMLImageElement,
+  options?: { minScore?: number; minBoxPx?: number; withLandmarks?: boolean }
+): Promise<FacePresence> {
+  if (!isMediaPipeLoaded()) return detectWithFaceApi(input, options);
+  let presence: FacePresence;
+  try {
+    presence = detectMediaPipePresence(input);
+  } catch (error) {
+    console.warn("[face] MediaPipe failed, switching to TinyFace", error);
+    discardMediaPipe();
+    await loadFaceApiDetector();
+    return detectWithFaceApi(input, options);
+  }
+  const minBoxPx = options?.minBoxPx ?? MIN_FACE_BOX_PX;
+  if (
+    !presence.box ||
+    presence.box.width < minBoxPx ||
+    presence.box.height < minBoxPx
+  ) {
+    return { detected: false, box: null, fivePoints: null };
+  }
+  return presence;
 }
 
 async function detectWithFaceApi(
@@ -153,18 +190,21 @@ async function detectWithFaceApi(
 }
 
 /**
- * TinyFaceDetector + landmarks 68 + ArcFace. MediaPipe no entra aquí:
- * si su WASM se cuelga, bloqueaba la carga y no se detectaba ni enrolaba.
+ * Loads the detector and starts ArcFace in the background. If ArcFace WASM
+ * fails, embeddings fall back to /api/face/embed.
  */
 export async function loadModels(): Promise<void> {
   if (modelsLoaded) return;
   if (loadingPromise) return loadingPromise;
 
-  // Solo el detector es crítico: si ArcFace WASM falla (tablet débil, WASM
-  // roto), el embedding cae al servidor vía /api/face/embed (Fase 2).
   loadingPromise = (async () => {
-    await loadFaceApiDetector();
     void loadArcFaceModel().catch(() => undefined);
+    try {
+      await loadMediaPipeFace();
+    } catch (error) {
+      console.warn("[face] MediaPipe unavailable, using TinyFace", error);
+      await loadFaceApiDetector();
+    }
     modelsLoaded = true;
   })();
 
@@ -177,7 +217,7 @@ export async function loadModels(): Promise<void> {
 }
 
 export function isModelsLoaded(): boolean {
-  return modelsLoaded && faceApiLoaded;
+  return modelsLoaded && (isMediaPipeLoaded() || faceApiLoaded);
 }
 
 export { getArcFaceBackend };
@@ -194,6 +234,7 @@ export interface FaceDetectionResult {
   /** Por qué no hubo descriptor (mensaje listo para mostrar al usuario). */
   issue?: string;
   quality?: IdentificationQuality;
+  crowded?: boolean;
   detected: boolean;
   descriptor: number[] | null;
   box: { x: number; y: number; width: number; height: number } | null;
@@ -208,7 +249,7 @@ export async function detectFacePresence(
   if (!modelsLoaded) await loadModels();
   // Presencia = solo detección (sin 68 landmarks): más barato para el loop de
   // 200-300ms. Los landmarks se calculan recién al identificar/enrolar.
-  return detectWithFaceApi(input, { withLandmarks: false });
+  return detectPresence(input, { withLandmarks: false });
 }
 
 /** Embebe un crop ya alineado: local (WASM) o servidor (Fase 2) si falla. */
@@ -277,7 +318,7 @@ export async function detectFace(
   // Si se detecta el video y se embebe 200 ms después, la distancia salta
   // de ~0.4 (match) a ~0.55 (no_match) con la misma persona.
   const frame = snapshotForDetector(input);
-  const presence = await detectWithFaceApi(frame, {
+  const presence = await detectPresence(frame, {
     minScore: 0.45,
     minBoxPx: MIN_IDENTITY_BOX_PX,
   });
@@ -316,7 +357,7 @@ export async function detectAndAlignFace(
   if (!modelsLoaded) await loadModels();
 
   const frame = snapshotForDetector(input);
-  const presence = await detectWithFaceApi(frame, {
+  const presence = await detectPresence(frame, {
     minScore: 0.45,
     minBoxPx: MIN_IDENTITY_BOX_PX,
   });
@@ -340,6 +381,7 @@ export async function detectAndAlignFace(
     box: presence.box,
     fivePoints: presence.fivePoints,
     alignedCanvas,
+    crowded: presence.crowded,
   };
 }
 
@@ -366,33 +408,34 @@ export function averageFaceEmbeddings(vectors: number[][]): number[] | null {
 }
 
 /**
- * Espera a que la cara esté quieta (2 embeddings seguidos parecidos) y
- * solo entonces devuelve el promedio de esos dos. No promedia frames
- * movidos con uno bueno: eso ensuciaba el primer /api/face/search.
- *
- * Identificar exige la misma calidad frontal que enrolar (nitidez, luz, roll,
- * yaw): un frame borroso o de perfil produce un embedding genérico que se
- * parece a cualquiera. El embedding (caro) solo se calcula si el frame pasa.
- * Si no hay dos muestras estables y buenas NO se devuelve una sola muestra:
- * se pide reintento con el motivo en `issue`.
+ * Identifies whoever is closest to the camera. The person does not have to look
+ * straight ahead: frames are only discarded when they are unusable (very blurry,
+ * dark or burnt). Two consecutive frames must belong to the same person, so a
+ * face swap in front of the camera never mixes two people.
  */
 export async function detectFaceConsensus(
   input: HTMLVideoElement
 ): Promise<FaceDetectionResult> {
   const { width, height } = frameSize(input);
   const started = Date.now();
-  const maxMs = 1400;
-  const maxSamples = 8;
+  const maxMs = 3000;
   let previous: number[] | null = null;
   let lastIssue: string | undefined;
 
-  for (let i = 0; i < maxSamples && Date.now() - started < maxMs; i++) {
+  while (Date.now() - started < maxMs) {
     const result = await detectAndAlignFace(input);
     const aligned = result.alignedCanvas;
     if (!result.detected || !result.box || !result.fivePoints || !aligned) {
       previous = null;
-      lastIssue = "Acerque la cara y mire de frente";
-      await wait(70);
+      lastIssue = "Acerque la cara a la cámara";
+      await wait(40);
+      continue;
+    }
+
+    if (result.crowded) {
+      previous = null;
+      lastIssue = "Una persona a la vez, por favor";
+      await wait(40);
       continue;
     }
 
@@ -400,15 +443,15 @@ export async function detectFaceConsensus(
     if (areaRatio < MIN_IDENTITY_AREA_RATIO) {
       previous = null;
       lastIssue = "Acérquese un poco más a la cámara";
-      await wait(70);
+      await wait(40);
       continue;
     }
 
-    const quality = evaluateAlignedFace(aligned, result.fivePoints, null);
+    const quality = evaluateIdentificationFrame(aligned, result.fivePoints);
     if (!quality.ok) {
       previous = null;
       lastIssue = quality.issues[0];
-      await wait(70);
+      await wait(40);
       continue;
     }
 
@@ -416,7 +459,7 @@ export async function detectFaceConsensus(
     if (!descriptor) {
       previous = null;
       lastIssue = "Procesando rostro — un momento";
-      await wait(70);
+      await wait(40);
       continue;
     }
 
@@ -439,7 +482,7 @@ export async function detectFaceConsensus(
 
     previous = descriptor;
     lastIssue = "Mantenga la posición un momento";
-    await wait(70);
+    await wait(40);
   }
 
   return {
@@ -501,6 +544,8 @@ export async function captureManualTemplate(
 
     if (!result.detected || !aligned || !result.fivePoints) {
       lastIssue = "Acerque la cara y mire de frente";
+    } else if (result.crowded) {
+      lastIssue = "Solo la persona que se registra debe estar frente a la cámara";
     } else {
       const quality = evaluateAlignedFace(aligned, result.fivePoints, expectTurn);
       if (!quality.ok) {

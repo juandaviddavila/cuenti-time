@@ -1,14 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
-import { Prisma } from "@prisma/client";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { requireSession, getCompanyFilter } from "@/lib/server-auth";
-import { FACE_EMBEDDING_DIMENSIONS, toPgVector } from "@/lib/ai/pgvector";
-import {
-  clampFaceMatchThreshold,
-  decideFaceMatch,
-  DEFAULT_FACE_MATCH_THRESHOLD,
-} from "@/lib/face-match-threshold";
+import { FACE_EMBEDDING_DIMENSIONS } from "@/lib/ai/pgvector";
+import { findNearestEmployees, resolveCompanyThreshold } from "@/lib/face-gallery";
+import { decideFaceMatch } from "@/lib/face-match-threshold";
+import { isDoubtfulDistance } from "@/lib/pin-rules";
 import { stringToBigint } from "@/lib/bigint";
 
 const searchFaceSchema = z.object({
@@ -26,28 +23,6 @@ const searchFaceSchema = z.object({
     })
     .optional(),
 });
-
-interface FaceSearchRow {
-  employeeId: string;
-  fullName: string;
-  position: string | null;
-  photo: string | null;
-  branchId: string;
-  distance: number;
-}
-
-async function resolveCompanyThreshold(
-  companyId: bigint | null | undefined
-): Promise<number> {
-  if (!companyId) return DEFAULT_FACE_MATCH_THRESHOLD;
-  const company = await prisma.company.findUnique({
-    where: { id: companyId },
-    select: { faceMatchThreshold: true },
-  });
-  return clampFaceMatchThreshold(
-    company?.faceMatchThreshold ?? DEFAULT_FACE_MATCH_THRESHOLD
-  );
-}
 
 export async function POST(request: NextRequest) {
   let session;
@@ -77,40 +52,12 @@ export async function POST(request: NextRequest) {
     session.companyId ? stringToBigint(session.companyId) : null
   );
 
-  const companyWhere = companyFilter.companyId
-    ? Prisma.sql`AND e."companyId" = ${companyFilter.companyId}`
-    : Prisma.empty;
-  const branchWhere = parsed.data.branchId
-    ? Prisma.sql`AND e."branchId" = ${parsed.data.branchId}`
-    : Prisma.empty;
-  const excludeWhere = parsed.data.excludeEmployeeId
-    ? Prisma.sql`AND t."employeeId" <> ${parsed.data.excludeEmployeeId}`
-    : Prisma.empty;
-  const queryVector = toPgVector(parsed.data.descriptor);
-
-  // Match por MÍNIMA distancia entre todas las plantillas del empleado:
-  // un empleado con frontal + giros matchea si CUALQUIERA de sus plantillas
-  // se acerca al query, no solo el promedio.
-  const matches = await prisma.$queryRaw<FaceSearchRow[]>`
-    SELECT
-      e."id"::text AS "employeeId",
-      e."fullName",
-      p."name" AS "position",
-      e."photo",
-      e."branchId"::text,
-      MIN(t."embedding" <=> ${queryVector}::vector) AS "distance"
-    FROM "FaceTemplate" t
-    JOIN "Employee" e ON e."id" = t."employeeId"
-    LEFT JOIN "Position" p ON p."id" = e."positionId"
-    WHERE e."status" = 'ACTIVE'
-      ${companyWhere}
-      ${branchWhere}
-      ${excludeWhere}
-      AND t."embedding" IS NOT NULL
-    GROUP BY e."id", e."fullName", p."name", e."photo", e."branchId"
-    ORDER BY "distance"
-    LIMIT 2
-  `;
+  const matches = await findNearestEmployees(parsed.data.descriptor, {
+    companyId: companyFilter.companyId,
+    branchId: parsed.data.branchId,
+    excludeEmployeeId: parsed.data.excludeEmployeeId,
+    limit: 5,
+  });
 
   const best = matches[0];
   const second = matches[1];
@@ -127,12 +74,13 @@ export async function POST(request: NextRequest) {
     });
   }
 
-  const bestDistance = Number(best.distance);
-  const secondDistance = second ? Number(second.distance) : null;
+  const bestDistance = best.distance;
+  const secondDistance = second ? second.distance : null;
   const decision = decideFaceMatch({
     bestDistance,
     secondDistance,
     companyThreshold,
+    strict: parsed.data.excludeEmployeeId !== undefined,
   });
 
   console.info("[face/search]", {
@@ -174,7 +122,16 @@ export async function POST(request: NextRequest) {
   }
 
   if (!decision.ok) {
+    const doubtful = matches.filter((row) => isDoubtfulDistance(row.distance));
+    // Best effort: marking by face must work even if the PIN table is missing.
+    const pinAvailable =
+      parsed.data.source !== undefined &&
+      doubtful.length > 0 &&
+      (await prisma.employeePin
+        .count({ where: { employeeId: { in: doubtful.map((row) => stringToBigint(row.employeeId)) } } })
+        .catch(() => 0)) > 0;
     return NextResponse.json({
+      pinAvailable,
       match: null,
       reason: decision.reason,
       threshold: companyThreshold,

@@ -128,3 +128,32 @@ export function evaluateAlignedFace(
     issues,
   };
 }
+
+/** Below these limits a frame carries too little information to identify anyone. */
+const IDENTIFICATION_SHARPNESS_MIN = 15;
+const IDENTIFICATION_LUMINANCE_MIN = 25;
+const IDENTIFICATION_LUMINANCE_MAX = 235;
+
+/**
+ * Marking does not require a pose: any angle is accepted and the match distance
+ * decides. Only unusable frames are rejected.
+ */
+export function evaluateIdentificationFrame(
+  alignedCanvas: HTMLCanvasElement,
+  fivePoints: readonly Point[]
+): FaceQualityReport {
+  const sharpness = measureSharpness(alignedCanvas);
+  const luminance = measureLuminance(alignedCanvas);
+  const issues: string[] = [];
+  if (sharpness < IDENTIFICATION_SHARPNESS_MIN) issues.push("Quédese quieto un momento");
+  if (luminance < IDENTIFICATION_LUMINANCE_MIN) issues.push("Muy oscuro — mejore la iluminación");
+  if (luminance > IDENTIFICATION_LUMINANCE_MAX) issues.push("Demasiada luz — evite contraluz");
+  return {
+    ok: issues.length === 0,
+    sharpness,
+    luminance,
+    rollDeg: measureRollDeg(fivePoints),
+    yawAsymmetry: measureYawAsymmetry(fivePoints),
+    issues,
+  };
+}

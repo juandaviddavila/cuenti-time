@@ -33,6 +33,7 @@ export default async function AttendancePage() {
         include: {
           employee: { select: { fullName: true, photo: true, position: { select: { name: true } } } },
           branch: { select: { name: true, timezone: true } },
+          pinEvidence: { select: { id: true } },
         },
       }),
       prisma.attendanceRecord.count({
@@ -92,6 +93,7 @@ export default async function AttendancePage() {
         countsTowardHours: isComputableMark(r),
         confidenceScore: r.confidenceScore ?? undefined,
         isManual: r.isManual,
+        confirmedWithPin: r.pinEvidence !== null,
         notes: r.notes ?? undefined,
       })))}
       stats={{

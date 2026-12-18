@@ -15,6 +15,9 @@ import { distanceInMeters } from "@/lib/geo";
 import { isMobileUserAgent } from "@/lib/device";
 import { scheduleWebhookEvent } from "@/lib/webhooks/dispatch";
 import { stringToBigint } from "@/lib/bigint";
+import { FACE_EMBEDDING_DIMENSIONS } from "@/lib/ai/pgvector";
+import { verifyEmployeePin } from "@/lib/employee-pin";
+import { PIN_PATTERN } from "@/lib/pin-rules";
 
 const createAttendanceSchema = z.object({
   employeeId: z.coerce.bigint().positive(),
@@ -39,6 +42,17 @@ const createAttendanceSchema = z.object({
   latitude: z.number().min(-90).max(90).optional(),
   longitude: z.number().min(-180).max(180).optional(),
   isManual: z.boolean().default(false),
+  /** Doubtful face confirmed with a PIN; both are checked again here. */
+  pinConfirmation: z
+    .object({
+      pin: z.string().regex(PIN_PATTERN),
+      descriptor: z.array(z.number()).length(FACE_EMBEDDING_DIMENSIONS),
+      photo: z
+        .string()
+        .max(200_000)
+        .regex(/^data:image\/jpeg;base64,[A-Za-z0-9+/]+=*$/),
+    })
+    .optional(),
 });
 
 export async function POST(request: NextRequest) {
@@ -64,7 +78,8 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  const { employeeId, branchId, type, deviceClass: bodyDeviceClass, ...rest } = parsed.data;
+  const { employeeId, branchId, type, deviceClass: bodyDeviceClass, pinConfirmation, ...rest } =
+    parsed.data;
 
   const employee = await prisma.employee.findUnique({
     where: { id: employeeId },
@@ -102,6 +117,23 @@ export async function POST(request: NextRequest) {
 
   if (!branch || branch.companyId !== employee.companyId) {
     return NextResponse.json({ error: "Sucursal no válida" }, { status: 422 });
+  }
+
+  let pinDistance: number | null = null;
+  if (pinConfirmation) {
+    const verification = await verifyEmployeePin({
+      companyId: employee.companyId,
+      userId: session.userId,
+      pin: pinConfirmation.pin,
+      descriptor: pinConfirmation.descriptor,
+    });
+    if (
+      verification.status !== "ok" ||
+      verification.employee.employeeId !== employeeId.toString()
+    ) {
+      return NextResponse.json({ error: "El PIN y el rostro no coinciden" }, { status: 422 });
+    }
+    pinDistance = verification.employee.distance;
   }
 
   const windowMinutes = branch.duplicateWindowMinutes;
@@ -185,6 +217,12 @@ export async function POST(request: NextRequest) {
           ...rest,
           // The database default is the start of the transaction, before the wait.
           recordedAt: now,
+          ...(pinConfirmation && pinDistance !== null
+            ? {
+                confidenceScore: Math.min(1, Math.max(0, 1 - pinDistance)),
+                pinEvidence: { create: { photo: pinConfirmation.photo, distance: pinDistance } },
+              }
+            : {}),
           distanceFromBranch,
           ipAddress:
             request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ??

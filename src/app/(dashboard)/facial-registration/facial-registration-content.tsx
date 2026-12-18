@@ -4,7 +4,7 @@ import { Suspense, useState, useRef, useEffect, useCallback } from "react";
 import { useSearchParams, useRouter } from "next/navigation";
 import {
   Scan, CheckCircle2, XCircle, RotateCcw, AlertCircle,
-  Wifi, WifiOff, ArrowLeft,
+  Wifi, WifiOff, ArrowLeft, KeyRound,
 } from "lucide-react";
 import { toast } from "sonner";
 import { Card, CardContent } from "@/components/ui/card";
@@ -30,6 +30,9 @@ import {
   FACE_STABLE_HITS,
   startFacePresenceLoop,
 } from "@/lib/ai/face-detection-loop";
+import { wasJustMarked, type JustMarked } from "@/lib/just-marked";
+import { confirmFaceWithPin, usePinFallback, type PinConfirmation } from "@/lib/pin-fallback";
+import { PinPad } from "@/components/shared/pin-pad";
 import { DEFAULT_FACE_MATCH_THRESHOLD } from "@/lib/face-match-threshold";
 import {
   decideAttendanceMarkType,
@@ -77,10 +80,10 @@ interface FaceSearchMatch {
 
 type FaceSearchOutcome =
   | { status: "match"; match: FaceSearchMatch }
-  | { status: "ambiguous" }
-  | { status: "weak"; distance?: number }
+  | { status: "ambiguous"; pinAvailable?: boolean }
+  | { status: "weak"; distance?: number; pinAvailable?: boolean }
   | { status: "empty" }
-  | { status: "none"; distance?: number }
+  | { status: "none"; distance?: number; pinAvailable?: boolean }
   | { status: "error" };
 
 async function searchFaceInDatabase(
@@ -98,14 +101,16 @@ async function searchFaceInDatabase(
       match?: FaceSearchMatch | null;
       reason?: string;
       distance?: number;
+      pinAvailable?: boolean;
     };
+    const { pinAvailable } = data;
     if (data.reason === "empty_gallery") return { status: "empty" };
-    if (data.reason === "ambiguous") return { status: "ambiguous" };
+    if (data.reason === "ambiguous") return { status: "ambiguous", pinAvailable };
     if (data.reason === "weak_match") {
-      return { status: "weak", distance: data.distance };
+      return { status: "weak", distance: data.distance, pinAvailable };
     }
     if (data.match) return { status: "match", match: data.match };
-    return { status: "none", distance: data.distance };
+    return { status: "none", distance: data.distance, pinAvailable };
   } catch {
     return { status: "error" };
   }
@@ -128,9 +133,12 @@ function FacialRegistrationContent() {
   const processingRef = useRef(false);
   const stableHitsRef = useRef(0);
   const softRetryUntilRef = useRef(0);
+  const justMarkedRef = useRef<JustMarked | null>(null);
   const employeeRef = useRef<EmployeeMini | null>(null);
   const phaseRef = useRef<Phase>("loading_models");
   const lastPresenceRef = useRef<FacePresence | null>(null);
+  const pinFallback = usePinFallback();
+  const { openRef: pinOpenRef, padIdRef, noteDoubt, reset: resetPin } = pinFallback;
 
   const [employee, setEmployee]       = useState<EmployeeMini | null>(null);
   const [automaticMode, setAutomaticMode] = useState(!employeeId);
@@ -230,7 +238,7 @@ function FacialRegistrationContent() {
   useEffect(() => {
     if (phase !== "success" && phase !== "error") return;
 
-    const delayMs = phase === "error" ? 10_000 : 2500;
+    const delayMs = phase === "error" ? (employeeId ? 10_000 : 3500) : 2500;
     setResetCountdown(Math.ceil(delayMs / 1000));
 
     const interval = setInterval(() => {
@@ -256,7 +264,7 @@ function FacialRegistrationContent() {
         videoRef.current.srcObject = stream;
         videoRef.current.onloadedmetadata = () => {
           setCameraActive(true);
-          setScanMessage(automaticMode ? "Sin rostro a la vista. Mire de frente" : "Coloque el rostro en el óvalo");
+          setScanMessage(automaticMode ? "Acerque su rostro a la cámara" : "Coloque el rostro en el óvalo");
         };
       }
     } catch {
@@ -277,6 +285,7 @@ function FacialRegistrationContent() {
       shouldRun: () =>
         phaseRef.current === "idle" &&
         !processingRef.current &&
+        !pinOpenRef.current &&
         Date.now() >= softRetryUntilRef.current,
       onTick: async (presence) => {
         lastPresenceRef.current = presence;
@@ -284,7 +293,8 @@ function FacialRegistrationContent() {
 
         if (!presence.detected) {
           stableHitsRef.current = 0;
-          setScanMessage("Sin rostro a la vista. Mire de frente");
+          if (!pinOpenRef.current) resetPin();
+          setScanMessage("Acerque su rostro a la cámara");
           return;
         }
 
@@ -295,10 +305,15 @@ function FacialRegistrationContent() {
           return;
         }
 
-        const currentEmployee = employeeRef.current;
-        if (currentEmployee) {
-          setScanMessage("Posición estable. Capturando...");
-          void triggerCapture(currentEmployee);
+        // Only enrollment works on a preselected employee. Attendance identifies
+        // whoever is in front of the camera on every scan and never reuses a
+        // previous identity.
+        if (employeeId) {
+          const enrolling = employeeRef.current;
+          if (enrolling) {
+            setScanMessage("Posición estable. Capturando...");
+            void triggerCapture(enrolling);
+          }
           return;
         }
 
@@ -311,18 +326,19 @@ function FacialRegistrationContent() {
         if (!descriptor) {
           stableHitsRef.current = 0;
           softRetryUntilRef.current = Date.now() + FACE_SOFT_RETRY_COOLDOWN_MS;
-          setScanMessage(detection.issue ?? "Acerque la cara y mire de frente");
+          setScanMessage(detection.issue ?? "Acerque la cara a la cámara");
           return;
         }
 
         setScanMessage("Buscando identidad...");
         const serverOutcome = await searchFaceInDatabase(descriptor, detection.quality);
         let matched: RegisteredFace | FaceSearchMatch | null = null;
+        if ("pinAvailable" in serverOutcome) noteDoubt(serverOutcome.pinAvailable);
 
         if (serverOutcome.status === "ambiguous") {
           stableHitsRef.current = 0;
           softRetryUntilRef.current = Date.now() + FACE_SOFT_RETRY_COOLDOWN_MS;
-          setScanMessage("Rostro ambiguo — mire de frente e intente de nuevo");
+          setScanMessage("No estoy seguro de quién es — acérquese un poco");
           return;
         }
 
@@ -359,7 +375,7 @@ function FacialRegistrationContent() {
 
           if (match?.ambiguous) {
             stableHitsRef.current = 0;
-            setScanMessage("Rostro ambiguo — mire de frente e intente de nuevo");
+            setScanMessage("No estoy seguro de quién es — acérquese un poco");
             return;
           }
 
@@ -385,6 +401,11 @@ function FacialRegistrationContent() {
           stableHitsRef.current = 0;
           return;
         }
+        if (wasJustMarked(justMarkedRef.current, matched.employeeId)) {
+          softRetryUntilRef.current = Date.now() + FACE_SOFT_RETRY_COOLDOWN_MS;
+          setScanMessage(`${matched.fullName}, su marcación ya quedó registrada`);
+          return;
+        }
         setScanMessage(`Identificado: ${matched.fullName}`);
 
         const target: EmployeeMini = {
@@ -395,8 +416,7 @@ function FacialRegistrationContent() {
           photo: matched.photo,
           faceRegistered: true,
         };
-        setEmployee(target);
-        void triggerCapture(target);
+        void markAttendance(target);
       },
     });
   }
@@ -419,7 +439,10 @@ function FacialRegistrationContent() {
     return canvas.toDataURL("image/jpeg", 0.85);
   }
 
-  async function createAttendanceRecord(activeEmployee: EmployeeMini) {
+  async function createAttendanceRecord(
+    activeEmployee: EmployeeMini,
+    pinConfirmation?: PinConfirmation
+  ) {
     if (!activeEmployee.branchId) {
       throw new Error("El empleado no tiene sucursal asociada para registrar asistencia");
     }
@@ -453,6 +476,7 @@ function FacialRegistrationContent() {
           validationStatus: "SUCCESS" as const,
         isManual: false,
         deviceClass,
+        pinConfirmation,
         ...(location ? { latitude: location.latitude, longitude: location.longitude } : {}),
       }),
     });
@@ -495,68 +519,31 @@ function FacialRegistrationContent() {
     await sleep(200);
 
     const video = videoRef.current;
-    const isAttendancePath = automaticMode && !employeeId;
     setProgress(25);
-    setProgressLabel(
-      isAttendancePath ? "Extrayendo descriptor facial..." : "Capturando rostro frontal..."
-    );
+    setProgressLabel("Capturando rostro frontal...");
 
-    // En marcación el descriptor solo confirma que hay cara: una muestra basta.
-    // En enrolamiento se captura una plantilla frontal con gates de calidad.
     let descriptor: number[] | null = null;
     let templates: number[][] | null = null;
     if (video) {
-      if (isAttendancePath) {
-        descriptor = (await detectFaceConsensus(video)).descriptor;
-      } else {
-        const capture = await captureManualTemplate(video, null);
-        descriptor = capture.descriptor;
-        templates = capture.descriptor ? [capture.descriptor] : null;
-      }
+      const capture = await captureManualTemplate(video, null);
+      descriptor = capture.descriptor;
+      templates = capture.descriptor ? [capture.descriptor] : null;
     }
     if (!descriptor) {
       resumeSoftRetry("Acomode el rostro en el óvalo — seguimos intentando...");
       return;
     }
 
-    if (!isAttendancePath) {
-      setProgress(60);
-      setProgressLabel("Verificando duplicados...");
-      const duplicate = await findDuplicateEnrollment(
-        descriptor,
-        activeEmployee.id
+    setProgress(60);
+    setProgressLabel("Verificando duplicados...");
+    const duplicate = await findDuplicateEnrollment(descriptor, activeEmployee.id);
+    if (duplicate) {
+      processingRef.current = false;
+      stopCamera();
+      setErrorMsg(
+        `Este rostro ya está registrado como ${duplicate.fullName}. Inactive el duplicado o use su propio registro.`
       );
-      if (duplicate) {
-        processingRef.current = false;
-        stopCamera();
-        setErrorMsg(
-          `Este rostro ya está registrado como ${duplicate.fullName}. Inactive el duplicado o use su propio registro.`
-        );
-        setPhase("error");
-        return;
-      }
-    }
-
-    if (automaticMode && !employeeId) {
-      setProgress(75);
-      setProgressLabel("Registrando asistencia...");
-      try {
-        const markType = await createAttendanceRecord(activeEmployee);
-        setAttendanceType(markType);
-        setProgress(100);
-        setProgressLabel(markType === "CHECK_IN" ? "Entrada registrada" : "Salida registrada");
-        await sleep(400);
-        setEmployee(activeEmployee);
-        stopCamera();
-        setPhase("success");
-        toast.success(`${markType === "CHECK_IN" ? "Entrada" : "Salida"} registrada: ${activeEmployee.fullName}`);
-      } catch (err) {
-        stopCamera();
-        setErrorMsg(err instanceof Error ? err.message : "Error al registrar asistencia");
-        setPhase("error");
-      } finally {
-        processingRef.current = false;
-      }
+      setPhase("error");
       return;
     }
 
@@ -596,9 +583,62 @@ function FacialRegistrationContent() {
     } finally {
       processingRef.current = false;
     }
-  }, [automaticMode, employee, employeeId, phase, resumeSoftRetry]);
+  }, [employee, phase, resumeSoftRetry]);
+
+  /** Marks the person identified in this same scan; no second capture. */
+  async function markAttendance(identified: EmployeeMini, pinConfirmation?: PinConfirmation) {
+    if (processingRef.current) return;
+    processingRef.current = true;
+    resetPin();
+    setCapturedPhoto(captureFrame());
+    setEmployee(identified);
+    setPhase("processing");
+    stopDetectionLoop();
+    setProgress(60);
+    setProgressLabel("Registrando asistencia...");
+    try {
+      const markType = await createAttendanceRecord(identified, pinConfirmation);
+      justMarkedRef.current = { employeeId: identified.id, at: Date.now() };
+      setAttendanceType(markType);
+      setProgress(100);
+      setPhase("success");
+      toast.success(`${markType === "CHECK_IN" ? "Entrada" : "Salida"} registrada: ${identified.fullName}`);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "Error al registrar asistencia");
+      setPhase("error");
+    } finally {
+      stopCamera();
+      processingRef.current = false;
+    }
+  }
+
+  /** The face is similar but not certain, and the PIN settles who it is. */
+  async function submitPin(pin: string): Promise<string | null> {
+    const padId = padIdRef.current;
+    const outcome = await confirmFaceWithPin(videoRef.current, pin, "registration");
+    // The person gave up, or was recognized by face, while the PIN was checked.
+    if (!pinOpenRef.current || padIdRef.current !== padId) return null;
+    if ("error" in outcome) return outcome.error;
+    const { match, confirmation } = outcome;
+    if (wasJustMarked(justMarkedRef.current, match.employeeId)) {
+      return `${match.fullName}, su marcación ya quedó registrada`;
+    }
+    void markAttendance(
+      {
+        id: match.employeeId,
+        fullName: match.fullName,
+        position: match.position,
+        branchId: match.branchId,
+        photo: match.photo,
+        faceRegistered: true,
+      },
+      confirmation
+    );
+    return null;
+  }
 
   function resetAll() {
+    resetPin();
     setPhase("idle");
     setProgress(0);
     setProgressLabel("");
@@ -813,6 +853,17 @@ function FacialRegistrationContent() {
           </div>
         )}
       </div>
+
+      {phase === "idle" && pinFallback.open && <PinPad onSubmit={submitPin} onCancel={resetPin} />}
+      {phase === "idle" && pinFallback.offered && !pinFallback.open && (
+        <div className="max-w-md mx-auto space-y-2 text-center">
+          <p className="text-sm text-muted-foreground">No estoy seguro de quién es. Siga mirando a la cámara o use su PIN.</p>
+          <Button size="lg" onClick={pinFallback.openPad}>
+            <KeyRound className="w-4 h-4 mr-2" />
+            Marcar con PIN
+          </Button>
+        </div>
+      )}
 
       {/* Actions */}
       {(phase === "success" || phase === "error") && (

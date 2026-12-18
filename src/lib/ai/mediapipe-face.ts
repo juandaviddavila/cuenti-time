@@ -1,5 +1,6 @@
 "use client";
 
+import { pickPrimaryFace } from "@/lib/ai/primary-face";
 import {
   toFivePointsFromMediaPipe,
   type Point,
@@ -19,6 +20,8 @@ export interface FacePresence {
   detected: boolean;
   box: FaceBox | null;
   fivePoints: Point[] | null;
+  /** Two people at about the same distance: no safe way to choose one. */
+  crowded?: boolean;
 }
 
 interface MediaPipeVision {
@@ -69,19 +72,27 @@ export async function loadMediaPipeFace(): Promise<void> {
     const fileset = await vision.FilesetResolver.forVisionTasks(WASM_PATH);
     // Un solo landmarker en IMAGE: detect() acepta video, canvas e imagen.
     // CPU es más fiable que GPU en Next/PWA (WebGL a veces "arranca" y no detecta).
-    landmarker = await vision.FaceLandmarker.createFromOptions(fileset, {
+    const candidate = await vision.FaceLandmarker.createFromOptions(fileset, {
       baseOptions: {
         modelAssetPath: MODEL_URL,
         delegate: "CPU",
       },
       runningMode: "IMAGE",
-      numFaces: 1,
+      numFaces: 3,
       minFaceDetectionConfidence: 0.3,
       minFacePresenceConfidence: 0.3,
       minTrackingConfidence: 0.3,
       outputFaceBlendshapes: false,
       outputFacialTransformationMatrixes: false,
     });
+    // Without WebGL it loads fine and throws on the first frame: find out now,
+    // while the caller can still switch to the fallback detector.
+    const blank = document.createElement("canvas");
+    blank.width = 64;
+    blank.height = 64;
+    blank.getContext("2d")?.fillRect(0, 0, 64, 64);
+    candidate.detect(blank);
+    landmarker = candidate;
   })();
 
   try {
@@ -91,6 +102,11 @@ export async function loadMediaPipeFace(): Promise<void> {
     landmarker = null;
     throw error;
   }
+}
+
+/** Stops using MediaPipe after a runtime failure (for example, a lost WebGL context). */
+export function discardMediaPipe(): void {
+  landmarker = null;
 }
 
 export function isMediaPipeLoaded(): boolean {
@@ -152,6 +168,11 @@ export function detectMediaPipePresence(
   if (input instanceof HTMLVideoElement && input.readyState < 2) {
     return { detected: false, box: null, fivePoints: null };
   }
-  const result = landmarker.detect(input);
-  return presenceFromLandmarks(result.faceLandmarks[0], width, height);
+  const faces = landmarker
+    .detect(input)
+    .faceLandmarks.map((landmarks) => presenceFromLandmarks(landmarks, width, height))
+    .flatMap((face) => (face.box ? [{ ...face, box: face.box }] : []));
+  const primary = pickPrimaryFace(faces.map((face) => face.box));
+  if (!primary) return { detected: false, box: null, fivePoints: null };
+  return { ...faces[primary.index], crowded: primary.crowded };
 }
