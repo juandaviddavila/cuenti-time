@@ -249,6 +249,7 @@ model Employee {
   updatedAt          DateTime            @updatedAt
   faceEmbedding      Unsupported("vector(512)")?
   faceTemplates      FaceTemplate[]
+  pin                EmployeePin?
   attendances        AttendanceRecord[]
   branch             Branch              @relation(fields: [branchId], references: [id])
   company            Company             @relation(fields: [companyId], references: [id], onDelete: Cascade)
@@ -300,12 +301,38 @@ model AttendanceRecord {
   branch           Branch           @relation(fields: [branchId], references: [id])
   company          Company          @relation(fields: [companyId], references: [id])
   employee         Employee         @relation(fields: [employeeId], references: [id])
+  pinEvidence      AttendancePinEvidence?
 
   @@index([companyId])
   @@index([branchId])
   @@index([employeeId])
   @@index([recordedAt])
   @@index([type])
+}
+
+/// PIN that confirms a doubtful face. Kept out of Employee so that no employee
+/// query can return it, not even hashed.
+model EmployeePin {
+  id         BigInt   @id @default(autoincrement())
+  companyId  BigInt
+  employeeId BigInt   @unique
+  /// Keyed hash (HMAC), unique per company: a PIN points to one employee.
+  pinHash    String
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+  employee   Employee @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+
+  @@unique([companyId, pinHash])
+}
+
+/// Photo of whoever confirmed a mark with a PIN, for an administrator to review.
+model AttendancePinEvidence {
+  id           BigInt           @id @default(autoincrement())
+  attendanceId BigInt           @unique
+  photo        String           @db.Text
+  distance     Float
+  createdAt    DateTime         @default(now())
+  attendance   AttendanceRecord @relation(fields: [attendanceId], references: [id], onDelete: Cascade)
 }
 
 model FaceValidationLog {

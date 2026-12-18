@@ -58,3 +58,9 @@ export function rateLimit(
     resetAt: existing.resetAt,
   };
 }
+
+/** Whether the limit was already reached, without counting this call. */
+export function isRateLimited(identifier: string, config: RateLimitConfig): boolean {
+  const existing = store.get(identifier);
+  return existing !== undefined && existing.resetAt >= Date.now() && existing.count >= config.limit;
+}
