@@ -43,6 +43,9 @@ import {
   FormLabel,
   FormMessage,
 } from "@/components/ui/form";
+import { LunchFieldset } from "./lunch-fieldset";
+import { LUNCH_MODE_LABELS, type LunchMode } from "@/lib/attendance/lunch";
+import { lunchProblems, MAX_LUNCH_TOLERANCE } from "@/lib/schemas/lunch";
 import type { UserRole } from "@/types/user";
 
 export interface Shift {
@@ -63,6 +66,14 @@ export interface Shift {
   saturdayEnd?: string | null;
   sundayStart?: string | null;
   sundayEnd?: string | null;
+  lunchMode?: string | null;
+  lunchStart?: string | null;
+  lunchEnd?: string | null;
+  lunchAltStart?: string | null;
+  lunchAltEnd?: string | null;
+  lunchReturnTolerance?: number;
+  lunchEarlyTolerance?: number;
+  lunchRequired?: boolean;
   active: boolean;
   createdAt: string;
   updatedAt: string;
@@ -120,6 +131,11 @@ const timeValueSchema = z.union([
   z.literal(""),
 ]);
 
+const toleranceSchema = z
+  .string()
+  .regex(/^\d{1,3}$/, "Escriba los minutos")
+  .refine((value) => Number(value) <= MAX_LUNCH_TOLERANCE, `Máximo ${MAX_LUNCH_TOLERANCE} minutos`);
+
 const shiftFormSchema = z
   .object({
     name: z
@@ -140,8 +156,20 @@ const shiftFormSchema = z
     saturdayEnd: timeValueSchema,
     sundayStart: timeValueSchema,
     sundayEnd: timeValueSchema,
+    lunchMode: z.enum(["OFF", "FLEXIBLE", "STRICT"]),
+    lunchStart: timeValueSchema,
+    lunchEnd: timeValueSchema,
+    lunchAltStart: timeValueSchema,
+    lunchAltEnd: timeValueSchema,
+    lunchReturnTolerance: toleranceSchema,
+    lunchEarlyTolerance: toleranceSchema,
+    lunchRequired: z.boolean(),
   })
   .superRefine((data, ctx) => {
+    const lunch = { ...data, lunchMode: data.lunchMode === "OFF" ? null : data.lunchMode };
+    for (const { path, message } of lunchProblems(lunch)) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, message, path: [path] });
+    }
     DAYS.forEach((day) => {
       const startKey = `${day}Start` as keyof ShiftFormValues;
       const endKey = `${day}End` as keyof ShiftFormValues;
@@ -157,7 +185,7 @@ const shiftFormSchema = z
     });
   });
 
-type ShiftFormValues = z.infer<typeof shiftFormSchema>;
+export type ShiftFormValues = z.infer<typeof shiftFormSchema>;
 
 function emptyFormValues(): ShiftFormValues {
   return {
@@ -176,6 +204,14 @@ function emptyFormValues(): ShiftFormValues {
     saturdayEnd: "",
     sundayStart: "",
     sundayEnd: "",
+    lunchMode: "OFF",
+    lunchStart: "",
+    lunchEnd: "",
+    lunchAltStart: "",
+    lunchAltEnd: "",
+    lunchReturnTolerance: "10",
+    lunchEarlyTolerance: "10",
+    lunchRequired: false,
   };
 }
 
@@ -196,6 +232,15 @@ function shiftToFormValues(shift: Shift): ShiftFormValues {
     saturdayEnd: shift.saturdayEnd ?? "",
     sundayStart: shift.sundayStart ?? "",
     sundayEnd: shift.sundayEnd ?? "",
+    lunchMode:
+      shift.lunchMode === "FLEXIBLE" || shift.lunchMode === "STRICT" ? shift.lunchMode : "OFF",
+    lunchStart: shift.lunchStart ?? "",
+    lunchEnd: shift.lunchEnd ?? "",
+    lunchAltStart: shift.lunchAltStart ?? "",
+    lunchAltEnd: shift.lunchAltEnd ?? "",
+    lunchReturnTolerance: String(shift.lunchReturnTolerance ?? 10),
+    lunchEarlyTolerance: String(shift.lunchEarlyTolerance ?? 10),
+    lunchRequired: shift.lunchRequired ?? false,
   };
 }
 
@@ -222,6 +267,14 @@ function formValuesToPayload(
     saturdayEnd: serializeTimeValue(values.saturdayEnd),
     sundayStart: serializeTimeValue(values.sundayStart),
     sundayEnd: serializeTimeValue(values.sundayEnd),
+    lunchMode: values.lunchMode === "OFF" ? null : values.lunchMode,
+    lunchStart: serializeTimeValue(values.lunchStart),
+    lunchEnd: serializeTimeValue(values.lunchEnd),
+    lunchAltStart: serializeTimeValue(values.lunchAltStart),
+    lunchAltEnd: serializeTimeValue(values.lunchAltEnd),
+    lunchReturnTolerance: Number(values.lunchReturnTolerance),
+    lunchEarlyTolerance: Number(values.lunchEarlyTolerance),
+    lunchRequired: values.lunchRequired,
   };
 }
 
@@ -237,6 +290,14 @@ function getHoursSummary(shift: Shift): string {
   }).filter((part): part is string => part !== null);
 
   return parts.length > 0 ? parts.join(", ") : "Sin horario definido";
+}
+
+function getLunchSummary(shift: Shift): string | null {
+  if (!shift.lunchMode || !shift.lunchStart || !shift.lunchEnd) return null;
+  const alternative =
+    shift.lunchAltStart && shift.lunchAltEnd ? ` o ${shift.lunchAltStart}-${shift.lunchAltEnd}` : "";
+  const mode = LUNCH_MODE_LABELS[shift.lunchMode as LunchMode] ?? shift.lunchMode;
+  return `Almuerzo ${shift.lunchStart}-${shift.lunchEnd}${alternative} · ${mode}`;
 }
 
 function getActiveDaysCount(shift: Shift): number {
@@ -462,6 +523,7 @@ export function ShiftsClient({
                     <TableCell className="font-medium">{shift.name}</TableCell>
                     <TableCell className="text-sm text-muted-foreground max-w-xs truncate">
                       {getHoursSummary(shift)}
+                      {getLunchSummary(shift) && <div className="text-xs">{getLunchSummary(shift)}</div>}
                     </TableCell>
                     <TableCell className="text-sm">
                       {getActiveDaysCount(shift)} / {DAYS.length}
@@ -522,6 +584,9 @@ export function ShiftsClient({
                       <p className="text-xs text-muted-foreground mt-1">
                         {getHoursSummary(shift)}
                       </p>
+                      {getLunchSummary(shift) && (
+                        <p className="text-xs text-muted-foreground mt-0.5">{getLunchSummary(shift)}</p>
+                      )}
                       <p className="text-xs text-muted-foreground mt-0.5">
                         {getActiveDaysCount(shift)} de {DAYS.length} días
                         configurados
@@ -607,7 +672,7 @@ export function ShiftsClient({
                     </div>
                     <FormField
                       control={form.control}
-                      name={`${day}Start` as keyof ShiftFormValues}
+                      name={`${day}Start` as const}
                       render={({ field }) => (
                         <FormItem>
                           <FormLabel className="sr-only">
@@ -622,7 +687,7 @@ export function ShiftsClient({
                     />
                     <FormField
                       control={form.control}
-                      name={`${day}End` as keyof ShiftFormValues}
+                      name={`${day}End` as const}
                       render={({ field }) => (
                         <FormItem>
                           <FormLabel className="sr-only">
@@ -638,6 +703,8 @@ export function ShiftsClient({
                   </div>
                 ))}
               </div>
+
+              <LunchFieldset form={form} />
 
               <DialogFooter className="pt-2">
                 <Button

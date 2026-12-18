@@ -4,6 +4,7 @@ import { prisma } from "@/lib/prisma";
 import { requireSession, getCompanyFilter } from "@/lib/server-auth";
 import { createAuditLog } from "@/lib/audit";
 import { stringToBigint } from "@/lib/bigint";
+import { lunchFields, refineLunch } from "@/lib/schemas/lunch";
 
 const timePattern = /^([01]\d|2[0-3]):([0-5]\d)$/;
 
@@ -23,8 +24,9 @@ const shiftSchema = z.object({
   saturdayEnd: z.string().regex(timePattern).optional().nullable(),
   sundayStart: z.string().regex(timePattern).optional().nullable(),
   sundayEnd: z.string().regex(timePattern).optional().nullable(),
+  ...lunchFields,
   active: z.boolean().default(true),
-});
+}).superRefine(refineLunch);
 
 export async function GET(request: NextRequest) {
   let session;
