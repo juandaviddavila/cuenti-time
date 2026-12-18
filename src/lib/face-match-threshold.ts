@@ -41,6 +41,15 @@ export function clampFaceMatchThreshold(value: number): number {
   );
 }
 
+/**
+ * A match slightly above the company threshold is still accepted when every
+ * other employee is far away: real marks at 0.50-0.65 were being rejected while
+ * the runner-up sat around 0.90.
+ */
+export const FACE_MATCH_CLEAR_GAP_EXTRA = 0.12;
+export const FACE_MATCH_CLEAR_GAP_MAX_DISTANCE = 0.62;
+export const FACE_MATCH_CLEAR_GAP = 0.2;
+
 /** true si el mejor candidato supera claramente al segundo (margen absoluto). */
 export function isFaceMatchUnambiguous(
   bestDistance: number,
@@ -70,12 +79,15 @@ export interface FaceMatchDecision {
  * 1) dist1 < min(umbralEmpresa, techo duro)
  * 2) margen absoluto vs 2.º
  * 3) ratio dist2/dist1 >= 1.2 cuando hay 2.º
+ * 4) por encima del umbral, solo con ventaja amplia sobre el 2.º (`strict` lo
+ *    desactiva, p. ej. al buscar duplicados en el enrolamiento)
  */
 export function decideFaceMatch(input: {
   bestDistance: number;
   secondDistance?: number | null;
   companyThreshold: number;
   margin?: number;
+  strict?: boolean;
 }): FaceMatchDecision {
   const margin = input.margin ?? DEFAULT_FACE_MATCH_MARGIN;
   const companyThreshold = clampFaceMatchThreshold(input.companyThreshold);
@@ -85,6 +97,24 @@ export function decideFaceMatch(input: {
   );
   const best = input.bestDistance;
   const second = input.secondDistance;
+
+  const clearGapLimit = Math.min(
+    companyThreshold + FACE_MATCH_CLEAR_GAP_EXTRA,
+    FACE_MATCH_CLEAR_GAP_MAX_DISTANCE
+  );
+  if (
+    !input.strict &&
+    best < clearGapLimit &&
+    second != null &&
+    second - best >= FACE_MATCH_CLEAR_GAP
+  ) {
+    return {
+      ok: true,
+      reason: "match",
+      effectiveThreshold: Math.max(effectiveThreshold, clearGapLimit),
+      margin,
+    };
+  }
 
   if (!Number.isFinite(best) || best >= effectiveThreshold) {
     return {

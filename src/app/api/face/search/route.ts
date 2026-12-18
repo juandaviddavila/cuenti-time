@@ -133,6 +133,7 @@ export async function POST(request: NextRequest) {
     bestDistance,
     secondDistance,
     companyThreshold,
+    strict: parsed.data.excludeEmployeeId !== undefined,
   });
 
   console.info("[face/search]", {

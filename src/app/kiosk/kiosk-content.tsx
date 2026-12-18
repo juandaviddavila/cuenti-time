@@ -68,14 +68,13 @@ type FaceSearchOutcome =
 
 async function searchFaceInDatabase(
   descriptor: number[],
-  branchId: string,
   quality?: IdentificationQuality
 ): Promise<FaceSearchOutcome> {
   try {
     const response = await fetch("/api/face/search", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ descriptor, branchId, quality, source: "kiosk" }),
+      body: JSON.stringify({ descriptor, quality, source: "kiosk" }),
     });
     if (!response.ok) return { status: "error" };
     const data = (await response.json()) as {
@@ -95,7 +94,7 @@ async function searchFaceInDatabase(
   }
 }
 
-const RESET_DELAY = 10_000;
+const RESET_DELAY = 3_000;
 
 export default function KioskPage() {
   const router = useRouter();
@@ -120,7 +119,7 @@ export default function KioskPage() {
   const [result, setResult]             = useState<KioskResult | null>(null);
   const [errorMsg, setErrorMsg]         = useState("");
   const [cameraError, setCameraError]   = useState("");
-  const [countdown, setCountdown]       = useState(10);
+  const [countdown, setCountdown]       = useState(RESET_DELAY / 1000);
   const [cameraReady, setCameraReady]   = useState(false);
   const [statusMsg, setStatusMsg]       = useState("");
 
@@ -225,7 +224,7 @@ export default function KioskPage() {
 
         if (!presence.detected) {
           stableHitsRef.current = 0;
-          setStatusMsg("Sin rostro a la vista. Mire de frente");
+          setStatusMsg("Acerque su rostro a la cámara");
           return;
         }
 
@@ -252,14 +251,13 @@ export default function KioskPage() {
         if (!descriptor) {
           stableHitsRef.current = 0;
           softRetryUntilRef.current = Date.now() + FACE_SOFT_RETRY_COOLDOWN_MS;
-          setStatusMsg(detection.issue ?? "Acerque la cara y mire de frente");
+          setStatusMsg(detection.issue ?? "Acerque la cara a la cámara");
           return;
         }
 
         setStatusMsg("Buscando identidad...");
         const serverOutcome = await searchFaceInDatabase(
           descriptor,
-          currentBranchId,
           detection.quality
         );
         if (serverOutcome.status === "match") {
@@ -269,13 +267,13 @@ export default function KioskPage() {
         if (serverOutcome.status === "empty") {
           stableHitsRef.current = 0;
           softRetryUntilRef.current = Date.now() + FACE_SOFT_RETRY_COOLDOWN_MS;
-          setStatusMsg("No hay rostros enrolados en esta sucursal");
+          setStatusMsg("No hay rostros enrolados");
           return;
         }
         if (serverOutcome.status === "ambiguous") {
           stableHitsRef.current = 0;
           softRetryUntilRef.current = Date.now() + FACE_SOFT_RETRY_COOLDOWN_MS;
-          setStatusMsg("Rostro ambiguo — mire de frente e intente de nuevo");
+          setStatusMsg("No estoy seguro de quién es — acérquese un poco");
           return;
         }
         if (serverOutcome.status === "weak") {
@@ -302,7 +300,7 @@ export default function KioskPage() {
 
           if (match?.ambiguous) {
             stableHitsRef.current = 0;
-            setStatusMsg("Rostro ambiguo — mire de frente e intente de nuevo");
+            setStatusMsg("No estoy seguro de quién es — acérquese un poco");
             return;
           }
 
@@ -411,7 +409,7 @@ export default function KioskPage() {
     setResult(null);
     setErrorMsg("");
     setStatusMsg("");
-    setCountdown(10);
+    setCountdown(RESET_DELAY / 1000);
     processingRef.current = false;
     stableHitsRef.current = 0;
     softRetryUntilRef.current = 0;
@@ -504,7 +502,7 @@ export default function KioskPage() {
               )}>
                 <div className={cn("w-2 h-2 rounded-full animate-pulse", faceVisible ? "bg-green-400" : "bg-slate-500")} />
                 {!branchId ? "Seleccione una sucursal" :
-                 !faceVisible ? (statusMsg || "Sin rostro a la vista. Mire de frente") :
+                 !faceVisible ? (statusMsg || "Acerque su rostro a la cámara") :
                  (statusMsg || "Rostro detectado")}
               </div>
             </div>

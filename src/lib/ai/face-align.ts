@@ -90,8 +90,9 @@ export function toFivePointsFromMediaPipe(
 
   const hasIris = landmarks.length >= 478;
   return [
-    hasIris ? pixel(473) : pixel(33),
-    hasIris ? pixel(468) : pixel(263),
+    // 468 is the iris on the LEFT side of the image, like landmark 33.
+    hasIris ? pixel(468) : pixel(33),
+    hasIris ? pixel(473) : pixel(263),
     pixel(1),
     pixel(61),
     pixel(291),

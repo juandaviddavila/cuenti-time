@@ -228,7 +228,7 @@ function FacialRegistrationContent() {
   useEffect(() => {
     if (phase !== "success" && phase !== "error") return;
 
-    const delayMs = phase === "error" ? 10_000 : 2500;
+    const delayMs = phase === "error" ? (employeeId ? 10_000 : 3500) : 2500;
     setResetCountdown(Math.ceil(delayMs / 1000));
 
     const interval = setInterval(() => {
@@ -254,7 +254,7 @@ function FacialRegistrationContent() {
         videoRef.current.srcObject = stream;
         videoRef.current.onloadedmetadata = () => {
           setCameraActive(true);
-          setScanMessage(automaticMode ? "Sin rostro a la vista. Mire de frente" : "Coloque el rostro en el óvalo");
+          setScanMessage(automaticMode ? "Acerque su rostro a la cámara" : "Coloque el rostro en el óvalo");
         };
       }
     } catch {
@@ -282,7 +282,7 @@ function FacialRegistrationContent() {
 
         if (!presence.detected) {
           stableHitsRef.current = 0;
-          setScanMessage("Sin rostro a la vista. Mire de frente");
+          setScanMessage("Acerque su rostro a la cámara");
           return;
         }
 
@@ -293,10 +293,15 @@ function FacialRegistrationContent() {
           return;
         }
 
-        const currentEmployee = employeeRef.current;
-        if (currentEmployee) {
-          setScanMessage("Posición estable. Capturando...");
-          void triggerCapture(currentEmployee);
+        // Only enrollment works on a preselected employee. Attendance identifies
+        // whoever is in front of the camera on every scan and never reuses a
+        // previous identity.
+        if (employeeId) {
+          const enrolling = employeeRef.current;
+          if (enrolling) {
+            setScanMessage("Posición estable. Capturando...");
+            void triggerCapture(enrolling);
+          }
           return;
         }
 
@@ -309,7 +314,7 @@ function FacialRegistrationContent() {
         if (!descriptor) {
           stableHitsRef.current = 0;
           softRetryUntilRef.current = Date.now() + FACE_SOFT_RETRY_COOLDOWN_MS;
-          setScanMessage(detection.issue ?? "Acerque la cara y mire de frente");
+          setScanMessage(detection.issue ?? "Acerque la cara a la cámara");
           return;
         }
 
@@ -320,7 +325,7 @@ function FacialRegistrationContent() {
         if (serverOutcome.status === "ambiguous") {
           stableHitsRef.current = 0;
           softRetryUntilRef.current = Date.now() + FACE_SOFT_RETRY_COOLDOWN_MS;
-          setScanMessage("Rostro ambiguo — mire de frente e intente de nuevo");
+          setScanMessage("No estoy seguro de quién es — acérquese un poco");
           return;
         }
 
@@ -357,7 +362,7 @@ function FacialRegistrationContent() {
 
           if (match?.ambiguous) {
             stableHitsRef.current = 0;
-            setScanMessage("Rostro ambiguo — mire de frente e intente de nuevo");
+            setScanMessage("No estoy seguro de quién es — acérquese un poco");
             return;
           }
 
@@ -393,8 +398,7 @@ function FacialRegistrationContent() {
           photo: matched.photo,
           faceRegistered: true,
         };
-        setEmployee(target);
-        void triggerCapture(target);
+        void markAttendance(target);
       },
     });
   }
@@ -490,68 +494,31 @@ function FacialRegistrationContent() {
     await sleep(200);
 
     const video = videoRef.current;
-    const isAttendancePath = automaticMode && !employeeId;
     setProgress(25);
-    setProgressLabel(
-      isAttendancePath ? "Extrayendo descriptor facial..." : "Capturando rostro frontal..."
-    );
+    setProgressLabel("Capturando rostro frontal...");
 
-    // En marcación el descriptor solo confirma que hay cara: una muestra basta.
-    // En enrolamiento se captura una plantilla frontal con gates de calidad.
     let descriptor: number[] | null = null;
     let templates: number[][] | null = null;
     if (video) {
-      if (isAttendancePath) {
-        descriptor = (await detectFaceConsensus(video)).descriptor;
-      } else {
-        const capture = await captureManualTemplate(video, null);
-        descriptor = capture.descriptor;
-        templates = capture.descriptor ? [capture.descriptor] : null;
-      }
+      const capture = await captureManualTemplate(video, null);
+      descriptor = capture.descriptor;
+      templates = capture.descriptor ? [capture.descriptor] : null;
     }
     if (!descriptor) {
       resumeSoftRetry("Acomode el rostro en el óvalo — seguimos intentando...");
       return;
     }
 
-    if (!isAttendancePath) {
-      setProgress(60);
-      setProgressLabel("Verificando duplicados...");
-      const duplicate = await findDuplicateEnrollment(
-        descriptor,
-        activeEmployee.id
+    setProgress(60);
+    setProgressLabel("Verificando duplicados...");
+    const duplicate = await findDuplicateEnrollment(descriptor, activeEmployee.id);
+    if (duplicate) {
+      processingRef.current = false;
+      stopCamera();
+      setErrorMsg(
+        `Este rostro ya está registrado como ${duplicate.fullName}. Inactive el duplicado o use su propio registro.`
       );
-      if (duplicate) {
-        processingRef.current = false;
-        stopCamera();
-        setErrorMsg(
-          `Este rostro ya está registrado como ${duplicate.fullName}. Inactive el duplicado o use su propio registro.`
-        );
-        setPhase("error");
-        return;
-      }
-    }
-
-    if (automaticMode && !employeeId) {
-      setProgress(75);
-      setProgressLabel("Registrando asistencia...");
-      try {
-        const markType = await createAttendanceRecord(activeEmployee);
-        setAttendanceType(markType);
-        setProgress(100);
-        setProgressLabel(markType === "CHECK_IN" ? "Entrada registrada" : "Salida registrada");
-        await sleep(400);
-        setEmployee(activeEmployee);
-        stopCamera();
-        setPhase("success");
-        toast.success(`${markType === "CHECK_IN" ? "Entrada" : "Salida"} registrada: ${activeEmployee.fullName}`);
-      } catch (err) {
-        stopCamera();
-        setErrorMsg(err instanceof Error ? err.message : "Error al registrar asistencia");
-        setPhase("error");
-      } finally {
-        processingRef.current = false;
-      }
+      setPhase("error");
       return;
     }
 
@@ -591,7 +558,32 @@ function FacialRegistrationContent() {
     } finally {
       processingRef.current = false;
     }
-  }, [automaticMode, employee, employeeId, phase, resumeSoftRetry]);
+  }, [employee, phase, resumeSoftRetry]);
+
+  /** Marks the person identified in this same scan; no second capture. */
+  async function markAttendance(identified: EmployeeMini) {
+    if (processingRef.current) return;
+    processingRef.current = true;
+    setCapturedPhoto(captureFrame());
+    setEmployee(identified);
+    setPhase("processing");
+    stopDetectionLoop();
+    setProgress(60);
+    setProgressLabel("Registrando asistencia...");
+    try {
+      const markType = await createAttendanceRecord(identified);
+      setAttendanceType(markType);
+      setProgress(100);
+      setPhase("success");
+      toast.success(`${markType === "CHECK_IN" ? "Entrada" : "Salida"} registrada: ${identified.fullName}`);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "Error al registrar asistencia");
+      setPhase("error");
+    } finally {
+      stopCamera();
+      processingRef.current = false;
+    }
+  }
 
   function resetAll() {
     setPhase("idle");

@@ -1,5 +1,6 @@
 "use client";
 
+import { pickPrimaryFace } from "@/lib/ai/primary-face";
 import {
   toFivePointsFromMediaPipe,
   type Point,
@@ -19,6 +20,8 @@ export interface FacePresence {
   detected: boolean;
   box: FaceBox | null;
   fivePoints: Point[] | null;
+  /** Two people at about the same distance: no safe way to choose one. */
+  crowded?: boolean;
 }
 
 interface MediaPipeVision {
@@ -75,7 +78,7 @@ export async function loadMediaPipeFace(): Promise<void> {
         delegate: "CPU",
       },
       runningMode: "IMAGE",
-      numFaces: 1,
+      numFaces: 3,
       minFaceDetectionConfidence: 0.3,
       minFacePresenceConfidence: 0.3,
       minTrackingConfidence: 0.3,
@@ -152,6 +155,11 @@ export function detectMediaPipePresence(
   if (input instanceof HTMLVideoElement && input.readyState < 2) {
     return { detected: false, box: null, fivePoints: null };
   }
-  const result = landmarker.detect(input);
-  return presenceFromLandmarks(result.faceLandmarks[0], width, height);
+  const faces = landmarker
+    .detect(input)
+    .faceLandmarks.map((landmarks) => presenceFromLandmarks(landmarks, width, height))
+    .flatMap((face) => (face.box ? [{ ...face, box: face.box }] : []));
+  const primary = pickPrimaryFace(faces.map((face) => face.box));
+  if (!primary) return { detected: false, box: null, fivePoints: null };
+  return { ...faces[primary.index], crowded: primary.crowded };
 }

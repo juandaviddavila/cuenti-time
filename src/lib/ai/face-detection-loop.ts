@@ -6,10 +6,10 @@ import {
 } from "@/lib/ai/face-api-service";
 
 /** Frames con cara antes de pedir identidad / capturar. */
-export const FACE_STABLE_HITS = 2;
+export const FACE_STABLE_HITS = 1;
 /** Mínimo entre ticks de presencia (solo detección, sin landmarks: barato). */
-export const FACE_PRESENCE_MIN_INTERVAL_MS = 300;
-export const FACE_SOFT_RETRY_COOLDOWN_MS = 900;
+export const FACE_PRESENCE_MIN_INTERVAL_MS = 150;
+export const FACE_SOFT_RETRY_COOLDOWN_MS = 250;
 
 export function startFacePresenceLoop(options: {
   getVideo: () => HTMLVideoElement | null;
