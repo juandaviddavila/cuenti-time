@@ -71,6 +71,8 @@ export function usePinFallback() {
   const [offered, setOffered] = useState(false);
   const [open, setOpen] = useState(false);
   const openRef = useRef(false);
+  /** Changes every time the pad opens: a late answer must not reach another person. */
+  const padIdRef = useRef(0);
   const doubtsRef = useRef(0);
 
   const noteDoubt = useCallback((pinAvailable: boolean | undefined) => {
@@ -80,6 +82,7 @@ export function usePinFallback() {
   }, []);
   const openPad = useCallback(() => {
     openRef.current = true;
+    padIdRef.current += 1;
     setOpen(true);
   }, []);
   const reset = useCallback(() => {
@@ -90,7 +93,7 @@ export function usePinFallback() {
   }, []);
 
   return useMemo(
-    () => ({ offered, open, openRef, noteDoubt, openPad, reset }),
+    () => ({ offered, open, openRef, padIdRef, noteDoubt, openPad, reset }),
     [offered, open, noteDoubt, openPad, reset]
   );
 }

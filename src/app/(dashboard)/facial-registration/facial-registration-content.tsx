@@ -136,7 +136,7 @@ function FacialRegistrationContent() {
   const phaseRef = useRef<Phase>("loading_models");
   const lastPresenceRef = useRef<FacePresence | null>(null);
   const pinFallback = usePinFallback();
-  const { openRef: pinOpenRef, noteDoubt, reset: resetPin } = pinFallback;
+  const { openRef: pinOpenRef, padIdRef, noteDoubt, reset: resetPin } = pinFallback;
 
   const [employee, setEmployee]       = useState<EmployeeMini | null>(null);
   const [automaticMode, setAutomaticMode] = useState(!employeeId);
@@ -609,10 +609,11 @@ function FacialRegistrationContent() {
 
   /** The face is similar but not certain, and the PIN settles who it is. */
   async function submitPin(pin: string): Promise<string | null> {
+    const padId = padIdRef.current;
     const outcome = await confirmFaceWithPin(videoRef.current, pin, "registration");
-    if ("error" in outcome) return outcome.error;
     // The person gave up, or was recognized by face, while the PIN was checked.
-    if (!pinOpenRef.current) return null;
+    if (!pinOpenRef.current || padIdRef.current !== padId) return null;
+    if ("error" in outcome) return outcome.error;
     const { match, confirmation } = outcome;
     if (wasJustMarked(justMarkedRef.current, match.employeeId)) {
       return `${match.fullName}, su marcación ya quedó registrada`;

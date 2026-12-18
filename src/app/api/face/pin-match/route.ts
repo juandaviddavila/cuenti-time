@@ -31,7 +31,12 @@ export async function POST(request: NextRequest) {
   }
 
   const companyId = stringToBigint(session.companyId);
-  const result = await verifyEmployeePin({ companyId, ...parsed.data });
+  const result = await verifyEmployeePin({
+    companyId,
+    userId: session.userId,
+    pin: parsed.data.pin,
+    descriptor: parsed.data.descriptor,
+  });
   const candidate = result.status === "ok" ? result.employee : result.nearest;
 
   void prisma.faceMatchAttempt

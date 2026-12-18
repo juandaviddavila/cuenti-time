@@ -116,7 +116,7 @@ export default function KioskPage() {
   const thresholdRef = useRef(DEFAULT_FACE_MATCH_THRESHOLD);
   const phaseRef = useRef<KioskPhase>("loading_models");
   const pinFallback = usePinFallback();
-  const { openRef: pinOpenRef, noteDoubt, reset: resetPin } = pinFallback;
+  const { openRef: pinOpenRef, padIdRef, noteDoubt, reset: resetPin } = pinFallback;
 
   const [branches, setBranches]         = useState<BranchOption[]>([]);
   const [branchId, setBranchId]         = useState("");
@@ -427,10 +427,11 @@ export default function KioskPage() {
 
   /** The face is similar but not certain, and the PIN settles who it is. */
   async function submitPin(pin: string): Promise<string | null> {
+    const padId = padIdRef.current;
     const outcome = await confirmFaceWithPin(videoRef.current, pin, "kiosk");
-    if ("error" in outcome) return outcome.error;
     // The person gave up, or was recognized by face, while the PIN was checked.
-    if (!pinOpenRef.current) return null;
+    if (!pinOpenRef.current || padIdRef.current !== padId) return null;
+    if ("error" in outcome) return outcome.error;
     if (wasJustMarked(justMarkedRef.current, outcome.match.employeeId)) {
       return `${outcome.match.fullName}, su marcación ya quedó registrada`;
     }

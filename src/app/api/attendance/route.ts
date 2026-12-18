@@ -116,6 +116,7 @@ export async function POST(request: NextRequest) {
   if (pinConfirmation) {
     const verification = await verifyEmployeePin({
       companyId: employee.companyId,
+      userId: session.userId,
       pin: pinConfirmation.pin,
       descriptor: pinConfirmation.descriptor,
     });

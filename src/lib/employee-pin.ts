@@ -6,7 +6,11 @@ import { decideFaceMatch } from "@/lib/face-match-threshold";
 import { canPinConfirm, isWeakPin, PIN_LENGTH } from "@/lib/pin-rules";
 import { isRateLimited, rateLimit } from "@/lib/rate-limit";
 
-const FAILURES = { limit: 5, windowMs: 10 * 60_000 };
+const WINDOW_MS = 10 * 60_000;
+/** Per face: nobody can keep guessing the PIN of the person they look like. */
+const FACE_FAILURES = { limit: 5, windowMs: WINDOW_MS };
+/** Per account: stops guessing with many faces. A busy tablet stays far below. */
+const ACCOUNT_FAILURES = { limit: 30, windowMs: WINDOW_MS };
 
 function pinKey(): string {
   const key = process.env.API_TOKEN_ENCRYPTION_KEY?.trim() || process.env.JWT_SECRET?.trim();
@@ -36,6 +40,8 @@ export type PinVerification =
 /** Checks the PIN and the face together; neither is enough on its own. */
 export async function verifyEmployeePin(input: {
   companyId: bigint;
+  /** Account that sends the attempt, usually the shared tablet. */
+  userId: string;
   pin: string;
   descriptor: number[];
 }): Promise<PinVerification> {
@@ -52,10 +58,14 @@ export async function verifyEmployeePin(input: {
 
   // Failures count against the face, so nobody can block the rest of the line.
   const failuresKey = `employee-pin:${companyId}:${best?.employeeId ?? "unknown"}`;
-  if (isRateLimited(failuresKey, FAILURES)) return { status: "locked", nearest: best ?? null };
+  const accountKey = `employee-pin:account:${input.userId}`;
+  if (isRateLimited(failuresKey, FACE_FAILURES) || isRateLimited(accountKey, ACCOUNT_FAILURES)) {
+    return { status: "locked", nearest: best ?? null };
+  }
 
   const reject = (): PinVerification => {
-    rateLimit(failuresKey, FAILURES);
+    rateLimit(failuresKey, FACE_FAILURES);
+    rateLimit(accountKey, ACCOUNT_FAILURES);
     return { status: "rejected", nearest: best ?? null };
   };
   if (!best || !record) return reject();
@@ -75,6 +85,7 @@ export async function verifyEmployeePin(input: {
     !canPinConfirm({
       ownerId: owner.employeeId,
       ownerDistance: owner.distance,
+      nearestDistance: best.distance,
       certainEmployeeId: certain ? best.employeeId : null,
     })
   ) {

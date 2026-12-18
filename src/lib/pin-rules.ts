@@ -10,6 +10,12 @@ export const PIN_PATTERN = /^\d{4}$/;
  */
 export const PIN_CONFIRM_MAX_DISTANCE = 0.7;
 
+/**
+ * The owner may be slightly farther than the nearest employee (a twin measured
+ * 0.096), but not clearly behind somebody else.
+ */
+export const PIN_MAX_GAP_TO_NEAREST = 0.12;
+
 /** Doubtful scans in a row before offering the PIN; most are solved by the next frame. */
 export const PIN_OFFER_AFTER_DOUBTS = 3;
 
@@ -29,9 +35,12 @@ export function isDoubtfulDistance(distance: number): boolean {
 export function canPinConfirm(input: {
   ownerId: string;
   ownerDistance: number | null;
+  /** Distance to the closest employee, who may be the owner. */
+  nearestDistance: number;
   /** Employee the face alone identifies with certainty, if any. */
   certainEmployeeId: string | null;
 }): boolean {
   if (input.ownerDistance === null || !isDoubtfulDistance(input.ownerDistance)) return false;
+  if (input.ownerDistance - input.nearestDistance > PIN_MAX_GAP_TO_NEAREST) return false;
   return input.certainEmployeeId === null || input.certainEmployeeId === input.ownerId;
 }

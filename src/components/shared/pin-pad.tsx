@@ -57,6 +57,7 @@ export function PinPad({ onSubmit, onCancel, className }: Props) {
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
+      if (event.repeat || event.target instanceof HTMLInputElement) return;
       if (/^\d$/.test(event.key)) void press(event.key);
       else if (event.key === "Backspace") erase();
       else if (event.key === "Escape") cancelRef.current();
