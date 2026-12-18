@@ -155,6 +155,12 @@ AuditLog (registra todos los cambios)
   `AttendanceRecord` para que ninguna consulta los devuelva por accidente. La clave del hash es
   `API_TOKEN_ENCRYPTION_KEY` o `JWT_SECRET`: si cambia, hay que reasignar los PIN.
   SQL: `prisma/patches/002-pin-confirmation.sql` (solo agrega tablas; ejecutarlo antes del código).
+- Almuerzo por turno: `Shift.lunch*` (`lunchMode` null = sin control, `FLEXIBLE` = solo cuenta la duración,
+  `STRICT` = hora fija de regreso; una o dos opciones, tolerancias y `lunchRequired`). Reglas puras en
+  `src/lib/attendance/lunch.ts`; el resultado va en `DayEvaluation.lunch` y **no** cambia `outcome` ni las
+  horas, salvo quien está almorzando ahora (`SIN_SALIDA`, no salida anticipada). Solo aplica si el horario
+  del día contiene el almuerzo completo. Informe en `/reports/lunch`. SQL:
+  `prisma/patches/003-shift-lunch.sql` (solo agrega columnas; ejecutarlo antes del código).
 - `Plan` y `PlanType` fueron eliminados. El modelo SaaS actual usa `Company.plan` (`free`/`paid`), `Company.subscriptionStatus`, `Company.subscriptionExpiresAt`, `Company.maxEmployees` y los modelos de facturación `BillingConfig` + `BillingInvoice` (integración **Cuenti Pay**). Wompi quedó deprecado.
 - `Company.maxEmployees` limita únicamente nuevos registros faciales, no la creación de empleados básicos.
 - `BillingConfig`: precios y credenciales Cuenti Pay leídos desde DB (`freeEmployeeLimit`, `priceCopPerEmployeeMonthly`, `priceUsdPerEmployeeMonthly`, `tipoDocumento`, `idProductoCop`, etc.). Nunca quemar precios/límites en UI.

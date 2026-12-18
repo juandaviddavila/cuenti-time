@@ -23,11 +23,13 @@ Assumptions:
 
 ## Tasks
 
-- T1 (S1-S7): shift fields, rules, day evaluation, tests. Route: inline. Status: in progress.
-- T2 (S2-S6): lunch section in the shift form and its endpoints. Route: inline. Status: pending.
-- T3 (S8): tablet messages, lunch report, daily report, exports and dashboard. Route: inline. Status: pending.
-- T4: end to end on a separate test database and independent verification (item 1: schema change; item 3: shared day evaluation). Status: pending.
+- T1 (S1-S7): shift fields, rules, day evaluation, tests. Route: inline. Status: done, `a55b478`.
+- T2 (S2-S6): lunch section in the shift form and its endpoints. Route: inline. Status: done, `c975def`.
+- T3 (S8): tablet messages, lunch report, daily report, exports and dashboard. Route: inline. Status: done, `8d3e527`.
+- T4: end to end on a separate test database and independent verification (item 1: schema change; item 3: shared day evaluation). Status: end to end passed, independent verification in progress.
 
 ## Log
 
 - L1 (2026-12-18), request (dictated): "Entonces, vamos a necesitar hacer algo donde uno pueda poner la hora de entrada y de salida, o sea, el horario, pero también cuál es la hora [de almuerzo] [...] mi cliente quiere saber que están llegando tarde". The proposal with the S7 table was answered "si procedas".
+- Evidence (2026-12-18): 17 lunch tests cover the whole S7 table, limits, night shift, live day and reports; unit total 130/130. The SQL patch, applied twice, matches the schema. End to end on a separate database: 19 API checks plus form, tablet message, report and dashboard in Chrome at tablet, phone and kiosk sizes.
+- Known limit: marks alternate, so a forgotten one turns the next into its opposite. The tablet message helps the person notice; the report shows "Marcas de almuerzo por revisar" and the weekly report corrects it.
