@@ -454,10 +454,16 @@ export function SettingsClient({
                           <FormLabel>Umbral de reconocimiento facial</FormLabel>
                           <FormDescription>
                             Distancia coseno máxima para aceptar un match (menor = más
-                            estricto). Con confusiones usa <strong>0.40–0.45</strong>. El
-                            sistema además aplica un techo duro de <strong>0.55</strong>,
-                            margen 0.10 entre 1.º/2.º y ratio 1.2× para rechazar rostros
-                            ambiguos o solo “parecidos”. Usa{" "}
+                            estricto). Con <strong>0.50</strong> o más, también acepta hasta
+                            <strong> 0.58</strong> cuando nadie más se parece. Compruebe el
+                            resultado con personas reales en{" "}
+                            <Link
+                              href="/settings/face-test"
+                              className="font-medium underline underline-offset-4"
+                            >
+                              Probar reconocimiento
+                            </Link>
+                            . Use{" "}
                             <Link
                               href="/settings/face-diagnostics"
                               className="font-medium underline underline-offset-4"

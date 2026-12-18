@@ -44,10 +44,11 @@ export function clampFaceMatchThreshold(value: number): number {
 /**
  * A match slightly above the company threshold is still accepted when every
  * other employee is far away: real marks at 0.50-0.65 were being rejected while
- * the runner-up sat around 0.90.
+ * the runner-up sat around 0.90. The ceiling stays below 0.594, the closest pair
+ * of different, unrelated people among 5,566 in `pnpm face:test lookalikes`.
  */
-export const FACE_MATCH_CLEAR_GAP_EXTRA = 0.12;
-export const FACE_MATCH_CLEAR_GAP_MAX_DISTANCE = 0.62;
+export const FACE_MATCH_CLEAR_GAP_EXTRA = 0.08;
+export const FACE_MATCH_CLEAR_GAP_MAX_DISTANCE = 0.58;
 export const FACE_MATCH_CLEAR_GAP = 0.2;
 
 /** true si el mejor candidato supera claramente al segundo (margen absoluto). */

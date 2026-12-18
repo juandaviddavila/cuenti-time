@@ -185,8 +185,11 @@ rostro más grande = persona más cercana (`primary-face.ts`; dos del mismo tama
 alineación 112×112 → ArcFace 512-D → `POST /api/face/search` (pgvector `<=>`, toda la empresa).
 **Regla crítica:** en marcación se registra a quien se identificó en ese mismo escaneo. Nunca
 recordar al empleado anterior ni hacer una segunda captura (causaba marcar a otra persona).
-**Decisión:** `< umbral`, o hasta +0.12 (máx. 0.62) solo si el 2.º candidato está ≥ 0.20 más lejos.
-Los duplicados en enrolamiento usan `strict`.
+**Decisión:** `< umbral`, o hasta +0.08 (máx. 0.58) solo si el 2.º candidato está ≥ 0.20 más lejos.
+Los duplicados en enrolamiento usan `strict`. Gemelos idénticos no son separables por rostro.
+**Prueba obligatoria** al tocar `src/lib/ai/*` o la decisión: `pnpm face:test` (cola simulada en la pantalla
+real + 5.566 personas LFW; falla si alguien es identificado como otro). Con gente real:
+`/settings/face-test` (no registra asistencia).
 **Embed dual (Fase 2):** `embedDetectedFace` prefiere ArcFace WASM local; si no está
 disponible o falla, envía el crop 112×112 (RGBA base64) a `POST /api/face/embed` y el
 servidor corre `onnxruntime-node`. `loadModels()` solo exige el detector; ArcFace local

@@ -30,6 +30,7 @@ import {
   FACE_STABLE_HITS,
   startFacePresenceLoop,
 } from "@/lib/ai/face-detection-loop";
+import { wasJustMarked, type JustMarked } from "@/lib/just-marked";
 import { DEFAULT_FACE_MATCH_THRESHOLD } from "@/lib/face-match-threshold";
 import {
   decideAttendanceMarkType,
@@ -126,6 +127,7 @@ function FacialRegistrationContent() {
   const processingRef = useRef(false);
   const stableHitsRef = useRef(0);
   const softRetryUntilRef = useRef(0);
+  const justMarkedRef = useRef<JustMarked | null>(null);
   const employeeRef = useRef<EmployeeMini | null>(null);
   const phaseRef = useRef<Phase>("loading_models");
   const lastPresenceRef = useRef<FacePresence | null>(null);
@@ -388,6 +390,11 @@ function FacialRegistrationContent() {
           stableHitsRef.current = 0;
           return;
         }
+        if (wasJustMarked(justMarkedRef.current, matched.employeeId)) {
+          softRetryUntilRef.current = Date.now() + FACE_SOFT_RETRY_COOLDOWN_MS;
+          setScanMessage(`${matched.fullName}, su marcación ya quedó registrada`);
+          return;
+        }
         setScanMessage(`Identificado: ${matched.fullName}`);
 
         const target: EmployeeMini = {
@@ -572,6 +579,7 @@ function FacialRegistrationContent() {
     setProgressLabel("Registrando asistencia...");
     try {
       const markType = await createAttendanceRecord(identified);
+      justMarkedRef.current = { employeeId: identified.id, at: Date.now() };
       setAttendanceType(markType);
       setProgress(100);
       setPhase("success");

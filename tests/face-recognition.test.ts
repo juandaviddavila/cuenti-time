@@ -2,6 +2,7 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { toFivePointsFromMediaPipe } from "../src/lib/ai/face-align";
 import { pickPrimaryFace } from "../src/lib/ai/primary-face";
+import { wasJustMarked } from "../src/lib/just-marked";
 import { decideFaceMatch } from "../src/lib/face-match-threshold";
 
 const box = (x: number, width: number) => ({ x, y: 0, width, height: width });
@@ -38,6 +39,16 @@ describe("primary face", () => {
   });
 });
 
+describe("person lingering after a mark", () => {
+  const last = { employeeId: "1", at: 1_000 };
+  it("ignores only that person and only for a short while", () => {
+    assert.equal(wasJustMarked(last, "1", 5_000), true);
+    assert.equal(wasJustMarked(last, "2", 5_000), false);
+    assert.equal(wasJustMarked(last, "1", 40_000), false);
+    assert.equal(wasJustMarked(null, "1", 5_000), false);
+  });
+});
+
 describe("match decision", () => {
   const decide = (bestDistance: number, secondDistance: number | null, companyThreshold = 0.5) =>
     decideFaceMatch({ bestDistance, secondDistance, companyThreshold });
@@ -48,12 +59,13 @@ describe("match decision", () => {
   });
 
   it("accepts a weaker match only when everybody else is far away", () => {
-    assert.equal(decide(0.58, 0.9).ok, true);
-    assert.equal(decide(0.58, 0.7).ok, false);
-    assert.equal(decide(0.58, null).ok, false);
+    assert.equal(decide(0.57, 0.9).ok, true);
+    assert.equal(decide(0.57, 0.7).ok, false);
+    assert.equal(decide(0.57, null).ok, false);
   });
 
-  it("never accepts a stranger", () => {
+  it("never accepts a stranger, not even a lookalike", () => {
+    assert.equal(decide(0.594, 0.97).ok, false);
     assert.equal(decide(0.66, 0.95).ok, false);
     assert.equal(decide(0.87, 0.95).ok, false);
   });
@@ -69,7 +81,7 @@ describe("match decision", () => {
 
   it("can require the strict rule, as duplicate checks do", () => {
     const decision = decideFaceMatch({
-      bestDistance: 0.58,
+      bestDistance: 0.57,
       secondDistance: 0.9,
       companyThreshold: 0.5,
       strict: true,

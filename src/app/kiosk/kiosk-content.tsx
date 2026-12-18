@@ -24,6 +24,7 @@ import {
   FACE_STABLE_HITS,
   startFacePresenceLoop,
 } from "@/lib/ai/face-detection-loop";
+import { wasJustMarked, type JustMarked } from "@/lib/just-marked";
 import { DEFAULT_FACE_MATCH_THRESHOLD } from "@/lib/face-match-threshold";
 import {
   decideAttendanceMarkType,
@@ -105,6 +106,7 @@ export default function KioskPage() {
   const processingRef = useRef(false);
   const stableHitsRef = useRef(0);
   const softRetryUntilRef = useRef(0);
+  const justMarkedRef = useRef<JustMarked | null>(null);
   const branchIdRef = useRef("");
   const registeredRef = useRef<RegisteredEmp[]>([]);
   const thresholdRef = useRef(DEFAULT_FACE_MATCH_THRESHOLD);
@@ -261,6 +263,11 @@ export default function KioskPage() {
           detection.quality
         );
         if (serverOutcome.status === "match") {
+          if (wasJustMarked(justMarkedRef.current, serverOutcome.match.employeeId)) {
+            softRetryUntilRef.current = Date.now() + FACE_SOFT_RETRY_COOLDOWN_MS;
+            setStatusMsg(`${serverOutcome.match.fullName}, su marcación ya quedó registrada`);
+            return;
+          }
           void runIdentification(serverOutcome.match);
           return;
         }
@@ -379,6 +386,7 @@ export default function KioskPage() {
         throw new Error(e.error ?? "Error al registrar marcación");
       }
 
+      justMarkedRef.current = { employeeId, at: Date.now() };
       const data = await res.json();
       const attType = (data.type ?? recordType) as AttType;
 

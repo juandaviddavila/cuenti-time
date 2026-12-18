@@ -16,6 +16,7 @@
     "face:runtime": "mkdir -p public/ort && cp node_modules/onnxruntime-web/dist/ort.wasm.bundle.min.mjs node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.wasm public/ort/",
     "face:mediapipe": "bash scripts/setup-mediapipe.sh",
     "face:setup": "pnpm face:model && pnpm face:runtime && pnpm face:mediapipe",
+    "face:test": "tsx scripts/face-bench/run.ts",
     "mcp:test": "pnpm --filter @cuenti/hr-mcp-server test",
     "mcp:build": "pnpm --filter @cuenti/hr-mcp-server build",
     "mcp:dev:http": "pnpm --filter @cuenti/hr-mcp-server dev:http",
