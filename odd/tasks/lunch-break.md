@@ -19,6 +19,7 @@ Assumptions:
 - The chosen option is the last one already started when leaving, counting the early tolerance.
 - Lunch applies only on days whose schedule contains the whole option (a Saturday until 12:00 has none).
 - Minutes are counted in full once the tolerance is exceeded, as in the accepted table.
+- When in doubt, an exit is not lunch: it has to overlap the lunch time for at least half of its length, or last about as long as a lunch within one hour of it. Going home for good is a missing return only at lunch time.
 - A day whose marks look inverted (somebody forgot one) is shown as "por revisar" instead of hours of delay.
 
 ## Tasks
@@ -26,10 +27,13 @@ Assumptions:
 - T1 (S1-S7): shift fields, rules, day evaluation, tests. Route: inline. Status: done, `a55b478`.
 - T2 (S2-S6): lunch section in the shift form and its endpoints. Route: inline. Status: done, `c975def`.
 - T3 (S8): tablet messages, lunch report, daily report, exports and dashboard. Route: inline. Status: done, `8d3e527`.
-- T4: end to end on a separate test database and independent verification (item 1: schema change; item 3: shared day evaluation). Status: end to end passed, independent verification in progress.
+- T4: end to end on a separate test database and independent verification (item 1: schema change; item 3: shared day evaluation). Status: done. Verifier found no blockers; its four important findings are fixed in `60b6530`.
 
 ## Log
 
 - L1 (2026-12-18), request (dictated): "Entonces, vamos a necesitar hacer algo donde uno pueda poner la hora de entrada y de salida, o sea, el horario, pero también cuál es la hora [de almuerzo] [...] mi cliente quiere saber que están llegando tarde". The proposal with the S7 table was answered "si procedas".
 - Evidence (2026-12-18): 17 lunch tests cover the whole S7 table, limits, night shift, live day and reports; unit total 130/130. The SQL patch, applied twice, matches the schema. End to end on a separate database: 19 API checks plus form, tablet message, report and dashboard in Chrome at tablet, phone and kiosk sizes.
 - Known limit: marks alternate, so a forgotten one turns the next into its opposite. The tablet message helps the person notice; the report shows "Marcas de almuerzo por revisar" and the weekly report corrects it.
+- Independent verification: no blockers. Results without lunch are byte-identical to the previous version in 400 randomized scenarios (4 zones, daylight saving, night shifts, novelties), repeated after the fixes. Fixed in `60b6530`: short exits near lunch, going home for good and a forgotten return no longer accuse anybody; partial shift updates are validated. Accepted: while somebody is out near lunch time the tablet says "Salida a almuerzo" even if they went elsewhere; a lunch inside the repeated hour of a daylight saving change is measured by the clock (no such change in Colombia or Panama).
+- After the fixes: unit 132/132, end to end 25/25.
+- Pending: a real tablet and publishing. Deploy order: weekly report schema, then `002-pin-confirmation.sql`, then `003-shift-lunch.sql`, then the code. Nothing pushed or deployed.
