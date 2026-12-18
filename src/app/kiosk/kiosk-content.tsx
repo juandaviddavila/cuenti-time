@@ -4,7 +4,7 @@ import { useState, useRef, useEffect, useCallback } from "react";
 import { useRouter } from "next/navigation";
 import {
   LogIn, LogOut as LogOutIcon, CheckCircle2, XCircle,
-  RotateCcw, ArrowLeft, Wifi, ScanFace, AlertTriangle,
+  RotateCcw, ArrowLeft, Wifi, ScanFace, AlertTriangle, KeyRound,
 } from "lucide-react";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Button } from "@/components/ui/button";
@@ -25,6 +25,8 @@ import {
   startFacePresenceLoop,
 } from "@/lib/ai/face-detection-loop";
 import { wasJustMarked, type JustMarked } from "@/lib/just-marked";
+import { confirmFaceWithPin, usePinFallback, type PinConfirmation } from "@/lib/pin-fallback";
+import { PinPad } from "@/components/shared/pin-pad";
 import { DEFAULT_FACE_MATCH_THRESHOLD } from "@/lib/face-match-threshold";
 import {
   decideAttendanceMarkType,
@@ -61,10 +63,10 @@ interface KioskResult { type: AttType; employee: { id: string; fullName: string;
 
 type FaceSearchOutcome =
   | { status: "match"; match: FaceSearchMatch }
-  | { status: "ambiguous" }
-  | { status: "weak"; distance?: number }
+  | { status: "ambiguous"; pinAvailable?: boolean }
+  | { status: "weak"; distance?: number; pinAvailable?: boolean }
   | { status: "empty" }
-  | { status: "none"; distance?: number }
+  | { status: "none"; distance?: number; pinAvailable?: boolean }
   | { status: "error" };
 
 async function searchFaceInDatabase(
@@ -82,14 +84,16 @@ async function searchFaceInDatabase(
       match?: FaceSearchMatch | null;
       reason?: string;
       distance?: number;
+      pinAvailable?: boolean;
     };
+    const { pinAvailable } = data;
     if (data.reason === "empty_gallery") return { status: "empty" };
-    if (data.reason === "ambiguous") return { status: "ambiguous" };
+    if (data.reason === "ambiguous") return { status: "ambiguous", pinAvailable };
     if (data.reason === "weak_match") {
-      return { status: "weak", distance: data.distance };
+      return { status: "weak", distance: data.distance, pinAvailable };
     }
     if (data.match) return { status: "match", match: data.match };
-    return { status: "none", distance: data.distance };
+    return { status: "none", distance: data.distance, pinAvailable };
   } catch {
     return { status: "error" };
   }
@@ -111,6 +115,8 @@ export default function KioskPage() {
   const registeredRef = useRef<RegisteredEmp[]>([]);
   const thresholdRef = useRef(DEFAULT_FACE_MATCH_THRESHOLD);
   const phaseRef = useRef<KioskPhase>("loading_models");
+  const pinFallback = usePinFallback();
+  const { openRef: pinOpenRef, noteDoubt, reset: resetPin } = pinFallback;
 
   const [branches, setBranches]         = useState<BranchOption[]>([]);
   const [branchId, setBranchId]         = useState("");
@@ -220,12 +226,14 @@ export default function KioskPage() {
       shouldRun: () =>
         phaseRef.current === "idle" &&
         !processingRef.current &&
+        !pinOpenRef.current &&
         Date.now() >= softRetryUntilRef.current,
       onTick: async (presence) => {
         setFaceVisible(presence.detected);
 
         if (!presence.detected) {
           stableHitsRef.current = 0;
+          if (!pinOpenRef.current) resetPin();
           setStatusMsg("Acerque su rostro a la cámara");
           return;
         }
@@ -262,6 +270,7 @@ export default function KioskPage() {
           descriptor,
           detection.quality
         );
+        if ("pinAvailable" in serverOutcome) noteDoubt(serverOutcome.pinAvailable);
         if (serverOutcome.status === "match") {
           if (wasJustMarked(justMarkedRef.current, serverOutcome.match.employeeId)) {
             softRetryUntilRef.current = Date.now() + FACE_SOFT_RETRY_COOLDOWN_MS;
@@ -341,9 +350,13 @@ export default function KioskPage() {
     if (resetTimer.current) clearTimeout(resetTimer.current);
   }
 
-  const runIdentification = useCallback(async (matchedEmp: RegisteredEmp | FaceSearchMatch) => {
+  const runIdentification = useCallback(async (
+    matchedEmp: RegisteredEmp | FaceSearchMatch,
+    pinConfirmation?: PinConfirmation
+  ) => {
     if (phase !== "idle" || processingRef.current) return;
     processingRef.current = true;
+    resetPin();
     const employeeId = matchedEmp.employeeId;
     setPhase("processing");
     stopDetectionLoop();
@@ -377,6 +390,7 @@ export default function KioskPage() {
           confidenceScore: "distance" in matchedEmp ? Math.max(0, 1 - matchedEmp.distance) : 1,
           validationStatus: "SUCCESS",
           deviceClass,
+          pinConfirmation,
           ...(location ? { latitude: location.latitude, longitude: location.longitude } : {}),
         }),
       });
@@ -409,9 +423,23 @@ export default function KioskPage() {
     } finally {
       processingRef.current = false;
     }
-  }, [phase, branchId, branches]);
+  }, [phase, branchId, branches, resetPin]);
+
+  /** The face is similar but not certain, and the PIN settles who it is. */
+  async function submitPin(pin: string): Promise<string | null> {
+    const outcome = await confirmFaceWithPin(videoRef.current, pin, "kiosk");
+    if ("error" in outcome) return outcome.error;
+    // The person gave up, or was recognized by face, while the PIN was checked.
+    if (!pinOpenRef.current) return null;
+    if (wasJustMarked(justMarkedRef.current, outcome.match.employeeId)) {
+      return `${outcome.match.fullName}, su marcación ya quedó registrada`;
+    }
+    void runIdentification(outcome.match, outcome.confirmation);
+    return null;
+  }
 
   function reset() {
+    resetPin();
     stopEverything();
     setPhase("idle");
     setResult(null);
@@ -530,6 +558,22 @@ export default function KioskPage() {
               </div>
             )}
           </>
+        )}
+
+        {/* ── PIN ───────────────────────────────────────────────────────── */}
+        {phase === "idle" && pinFallback.offered && !pinFallback.open && (
+          <div className="fixed inset-x-0 bottom-6 z-20 flex flex-col items-center gap-2 px-4 text-center">
+            <p className="rounded-full bg-slate-950/80 px-4 py-1 text-sm text-white">No estoy seguro de quién es. Siga mirando o use su PIN.</p>
+            <Button size="lg" onClick={pinFallback.openPad}>
+              <KeyRound className="w-4 h-4 mr-2" />
+              Marcar con PIN
+            </Button>
+          </div>
+        )}
+        {phase === "idle" && pinFallback.open && (
+          <div className="fixed inset-x-0 bottom-0 z-20 p-3">
+            <PinPad onSubmit={submitPin} onCancel={resetPin} />
+          </div>
         )}
 
         {/* ── PROCESSING ────────────────────────────────────────────────── */}

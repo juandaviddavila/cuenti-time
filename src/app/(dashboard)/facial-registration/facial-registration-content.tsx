@@ -4,7 +4,7 @@ import { Suspense, useState, useRef, useEffect, useCallback } from "react";
 import { useSearchParams, useRouter } from "next/navigation";
 import {
   Scan, CheckCircle2, XCircle, RotateCcw, AlertCircle,
-  Wifi, WifiOff, ArrowLeft,
+  Wifi, WifiOff, ArrowLeft, KeyRound,
 } from "lucide-react";
 import { toast } from "sonner";
 import { Card, CardContent } from "@/components/ui/card";
@@ -31,6 +31,8 @@ import {
   startFacePresenceLoop,
 } from "@/lib/ai/face-detection-loop";
 import { wasJustMarked, type JustMarked } from "@/lib/just-marked";
+import { confirmFaceWithPin, usePinFallback, type PinConfirmation } from "@/lib/pin-fallback";
+import { PinPad } from "@/components/shared/pin-pad";
 import { DEFAULT_FACE_MATCH_THRESHOLD } from "@/lib/face-match-threshold";
 import {
   decideAttendanceMarkType,
@@ -76,10 +78,10 @@ interface FaceSearchMatch {
 
 type FaceSearchOutcome =
   | { status: "match"; match: FaceSearchMatch }
-  | { status: "ambiguous" }
-  | { status: "weak"; distance?: number }
+  | { status: "ambiguous"; pinAvailable?: boolean }
+  | { status: "weak"; distance?: number; pinAvailable?: boolean }
   | { status: "empty" }
-  | { status: "none"; distance?: number }
+  | { status: "none"; distance?: number; pinAvailable?: boolean }
   | { status: "error" };
 
 async function searchFaceInDatabase(
@@ -97,14 +99,16 @@ async function searchFaceInDatabase(
       match?: FaceSearchMatch | null;
       reason?: string;
       distance?: number;
+      pinAvailable?: boolean;
     };
+    const { pinAvailable } = data;
     if (data.reason === "empty_gallery") return { status: "empty" };
-    if (data.reason === "ambiguous") return { status: "ambiguous" };
+    if (data.reason === "ambiguous") return { status: "ambiguous", pinAvailable };
     if (data.reason === "weak_match") {
-      return { status: "weak", distance: data.distance };
+      return { status: "weak", distance: data.distance, pinAvailable };
     }
     if (data.match) return { status: "match", match: data.match };
-    return { status: "none", distance: data.distance };
+    return { status: "none", distance: data.distance, pinAvailable };
   } catch {
     return { status: "error" };
   }
@@ -131,6 +135,8 @@ function FacialRegistrationContent() {
   const employeeRef = useRef<EmployeeMini | null>(null);
   const phaseRef = useRef<Phase>("loading_models");
   const lastPresenceRef = useRef<FacePresence | null>(null);
+  const pinFallback = usePinFallback();
+  const { openRef: pinOpenRef, noteDoubt, reset: resetPin } = pinFallback;
 
   const [employee, setEmployee]       = useState<EmployeeMini | null>(null);
   const [automaticMode, setAutomaticMode] = useState(!employeeId);
@@ -277,6 +283,7 @@ function FacialRegistrationContent() {
       shouldRun: () =>
         phaseRef.current === "idle" &&
         !processingRef.current &&
+        !pinOpenRef.current &&
         Date.now() >= softRetryUntilRef.current,
       onTick: async (presence) => {
         lastPresenceRef.current = presence;
@@ -284,6 +291,7 @@ function FacialRegistrationContent() {
 
         if (!presence.detected) {
           stableHitsRef.current = 0;
+          if (!pinOpenRef.current) resetPin();
           setScanMessage("Acerque su rostro a la cámara");
           return;
         }
@@ -323,6 +331,7 @@ function FacialRegistrationContent() {
         setScanMessage("Buscando identidad...");
         const serverOutcome = await searchFaceInDatabase(descriptor, detection.quality);
         let matched: RegisteredFace | FaceSearchMatch | null = null;
+        if ("pinAvailable" in serverOutcome) noteDoubt(serverOutcome.pinAvailable);
 
         if (serverOutcome.status === "ambiguous") {
           stableHitsRef.current = 0;
@@ -428,7 +437,10 @@ function FacialRegistrationContent() {
     return canvas.toDataURL("image/jpeg", 0.85);
   }
 
-  async function createAttendanceRecord(activeEmployee: EmployeeMini) {
+  async function createAttendanceRecord(
+    activeEmployee: EmployeeMini,
+    pinConfirmation?: PinConfirmation
+  ) {
     if (!activeEmployee.branchId) {
       throw new Error("El empleado no tiene sucursal asociada para registrar asistencia");
     }
@@ -459,6 +471,7 @@ function FacialRegistrationContent() {
           validationStatus: "SUCCESS" as const,
         isManual: false,
         deviceClass,
+        pinConfirmation,
         ...(location ? { latitude: location.latitude, longitude: location.longitude } : {}),
       }),
     });
@@ -568,9 +581,10 @@ function FacialRegistrationContent() {
   }, [employee, phase, resumeSoftRetry]);
 
   /** Marks the person identified in this same scan; no second capture. */
-  async function markAttendance(identified: EmployeeMini) {
+  async function markAttendance(identified: EmployeeMini, pinConfirmation?: PinConfirmation) {
     if (processingRef.current) return;
     processingRef.current = true;
+    resetPin();
     setCapturedPhoto(captureFrame());
     setEmployee(identified);
     setPhase("processing");
@@ -578,7 +592,7 @@ function FacialRegistrationContent() {
     setProgress(60);
     setProgressLabel("Registrando asistencia...");
     try {
-      const markType = await createAttendanceRecord(identified);
+      const markType = await createAttendanceRecord(identified, pinConfirmation);
       justMarkedRef.current = { employeeId: identified.id, at: Date.now() };
       setAttendanceType(markType);
       setProgress(100);
@@ -593,7 +607,32 @@ function FacialRegistrationContent() {
     }
   }
 
+  /** The face is similar but not certain, and the PIN settles who it is. */
+  async function submitPin(pin: string): Promise<string | null> {
+    const outcome = await confirmFaceWithPin(videoRef.current, pin, "registration");
+    if ("error" in outcome) return outcome.error;
+    // The person gave up, or was recognized by face, while the PIN was checked.
+    if (!pinOpenRef.current) return null;
+    const { match, confirmation } = outcome;
+    if (wasJustMarked(justMarkedRef.current, match.employeeId)) {
+      return `${match.fullName}, su marcación ya quedó registrada`;
+    }
+    void markAttendance(
+      {
+        id: match.employeeId,
+        fullName: match.fullName,
+        position: match.position,
+        branchId: match.branchId,
+        photo: match.photo,
+        faceRegistered: true,
+      },
+      confirmation
+    );
+    return null;
+  }
+
   function resetAll() {
+    resetPin();
     setPhase("idle");
     setProgress(0);
     setProgressLabel("");
@@ -802,6 +841,17 @@ function FacialRegistrationContent() {
           </div>
         )}
       </div>
+
+      {phase === "idle" && pinFallback.open && <PinPad onSubmit={submitPin} onCancel={resetPin} />}
+      {phase === "idle" && pinFallback.offered && !pinFallback.open && (
+        <div className="max-w-md mx-auto space-y-2 text-center">
+          <p className="text-sm text-muted-foreground">No estoy seguro de quién es. Siga mirando a la cámara o use su PIN.</p>
+          <Button size="lg" onClick={pinFallback.openPad}>
+            <KeyRound className="w-4 h-4 mr-2" />
+            Marcar con PIN
+          </Button>
+        </div>
+      )}
 
       {/* Actions */}
       {(phase === "success" || phase === "error") && (
