@@ -72,7 +72,7 @@ export async function loadMediaPipeFace(): Promise<void> {
     const fileset = await vision.FilesetResolver.forVisionTasks(WASM_PATH);
     // Un solo landmarker en IMAGE: detect() acepta video, canvas e imagen.
     // CPU es más fiable que GPU en Next/PWA (WebGL a veces "arranca" y no detecta).
-    landmarker = await vision.FaceLandmarker.createFromOptions(fileset, {
+    const candidate = await vision.FaceLandmarker.createFromOptions(fileset, {
       baseOptions: {
         modelAssetPath: MODEL_URL,
         delegate: "CPU",
@@ -85,6 +85,14 @@ export async function loadMediaPipeFace(): Promise<void> {
       outputFaceBlendshapes: false,
       outputFacialTransformationMatrixes: false,
     });
+    // Without WebGL it loads fine and throws on the first frame: find out now,
+    // while the caller can still switch to the fallback detector.
+    const blank = document.createElement("canvas");
+    blank.width = 64;
+    blank.height = 64;
+    blank.getContext("2d")?.fillRect(0, 0, 64, 64);
+    candidate.detect(blank);
+    landmarker = candidate;
   })();
 
   try {
@@ -94,6 +102,11 @@ export async function loadMediaPipeFace(): Promise<void> {
     landmarker = null;
     throw error;
   }
+}
+
+/** Stops using MediaPipe after a runtime failure (for example, a lost WebGL context). */
+export function discardMediaPipe(): void {
+  landmarker = null;
 }
 
 export function isMediaPipeLoaded(): boolean {

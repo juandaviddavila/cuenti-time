@@ -24,6 +24,7 @@ import {
 } from "@/lib/ai/face-quality";
 import {
   detectMediaPipePresence,
+  discardMediaPipe,
   isMediaPipeLoaded,
   loadMediaPipeFace,
   type FacePresence,
@@ -44,11 +45,9 @@ interface TensorFlowBackend {
 async function loadFaceApiDetector(): Promise<void> {
   if (faceApiLoaded) return;
   const tf = faceapi.tf as unknown as TensorFlowBackend;
-  try {
-    await tf.setBackend("webgl");
-  } catch {
-    await tf.setBackend("cpu");
-  }
+  // setBackend resolves to false, instead of throwing, when WebGL is missing.
+  const hasWebgl = await tf.setBackend("webgl").catch(() => false);
+  if (!hasWebgl) await tf.setBackend("cpu");
   await tf.ready();
   await Promise.all([
     faceapi.nets.tinyFaceDetector.loadFromUri(MODEL_URL),
@@ -106,7 +105,15 @@ async function detectPresence(
   options?: { minScore?: number; minBoxPx?: number; withLandmarks?: boolean }
 ): Promise<FacePresence> {
   if (!isMediaPipeLoaded()) return detectWithFaceApi(input, options);
-  const presence = detectMediaPipePresence(input);
+  let presence: FacePresence;
+  try {
+    presence = detectMediaPipePresence(input);
+  } catch (error) {
+    console.warn("[face] MediaPipe failed, switching to TinyFace", error);
+    discardMediaPipe();
+    await loadFaceApiDetector();
+    return detectWithFaceApi(input, options);
+  }
   const minBoxPx = options?.minBoxPx ?? MIN_FACE_BOX_PX;
   if (
     !presence.box ||
