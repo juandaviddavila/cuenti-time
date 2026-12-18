@@ -216,7 +216,7 @@ carga en background.
   `pin-fallback.ts`): rostro seguro → marca sin PIN; parecido pero no seguro (distancia < 0.70) →
   tras 3 lecturas dudosas se ofrece "Marcar con PIN"; claramente otra persona → no marca aunque el
   PIN sea correcto. `POST /api/face/pin-match` y `POST /api/attendance` (`pinConfirmation`) validan
-  PIN y rostro juntos con `verifyEmployeePin`. 5 fallos en 10 min bloquean ese rostro. Nunca
+  PIN y rostro juntos con `verifyEmployeePin`. En 10 min: 5 fallos bloquean ese rostro y 30 la cuenta. Nunca
   responder si el PIN existe. Gemelos que comparten el PIN solo se detectan revisando la foto
   ("Con PIN" en `/attendance`).
 - Loop de cámara: `startFacePresenceLoop` (rAF + candado). No `setInterval` async.

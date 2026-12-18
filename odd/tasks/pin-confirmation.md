@@ -23,7 +23,7 @@ Assumptions:
 - T1 (S1-S4): tables, rules, server verification, endpoints and tests. Route: inline. Status: done, `bc55dbe`.
 - T2 (S1, S2): PIN pad on the marking screen and the kiosk. Route: inline. Status: done, `90cd3eb`.
 - T3 (S3, S4): manage the PIN in employees, review photos in attendance. Route: inline. Status: done, `186189d`.
-- T4 (S1-S5): end-to-end check on a separate test database and independent verification (items 1 and 2: new tables and credentials). Status: end to end passed, independent verification in progress.
+- T4 (S1-S5): end-to-end check on a separate test database and independent verification (items 1 and 2: new tables and credentials). Status: done. Verifier found no blockers; its two security findings are fixed in `3c298d0`.
 
 ## Log
 
@@ -31,3 +31,5 @@ Assumptions:
 - Deploy order: create the tables (`prisma/patches/002-pin-confirmation.sql`) before the code. Never run `db push` from this branch against a database that already has the weekly report columns: it would drop them.
 - Evidence (2026-12-18): the SQL patch, applied twice on a separate database, matches the Prisma schema exactly. 49/49 API checks with real faces (identical twins, a man's PIN with a woman's face, another company's PIN, lockout, roles, no PIN or photo in any list, marking without the PIN table). Pad driven in Chrome with a fake camera on the marking screen (tablet, phone) and the kiosk: wrong PIN does not mark, right PIN marks in about 0.3 s. Unit tests 21/21, types and lint clean, simulated queue 30/32 with 0 confusions.
 - Known limit: an identical twin who knows the other's PIN can mark for them; only the photo review shows it.
+- Independent verification: no blockers. Fixed in `3c298d0`: guessing with many faces (now 30 failures per account every 10 minutes, besides 5 per face), an owner clearly behind another employee, a late answer reaching the next person, held keys. Accepted: somebody who looks like an employee can lock that employee's PIN for 10 minutes (the face still marks); counters live in memory (single process). After the fix: API 52/52, the three screens, unit 22/22.
+- Pending: a real tablet, and publishing (create the tables first). Nothing pushed or deployed.
