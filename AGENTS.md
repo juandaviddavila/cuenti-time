@@ -150,6 +150,11 @@ AuditLog (registra todos los cambios)
 - Seed en: `prisma/seed.ts`
 - Embeddings faciales: `Employee.faceEmbedding Unsupported("vector(512)")` con índice `ivfflat` y `vector_cosine_ops`; crear extensión/índice con `prisma/pgvector.sql`. Prisma **no** diffea columnas `Unsupported`: cambios de tipo van en SQL explícito
 - Multi-template facial: `FaceTemplate` (1-N por empleado, `embedding vector(512)`, label frontal/left/right). `/api/face/search` matchea por MÍNIMA distancia entre plantillas. Backfill desde `faceEmbedding` en `prisma/backfill-face-templates.sql`. El enrolamiento captura frontal (3 muestras) + giros izq/der (2 c/u) con gates de calidad (`src/lib/ai/face-quality.ts`: nitidez Laplaciano, luminancia, roll/yaw) y anti-duplicados (`findDuplicateEnrollment` con `excludeEmployeeId`).
+- PIN de confirmación: `EmployeePin` (1-1 por empleado, hash HMAC, único por empresa) y
+  `AttendancePinEvidence` (foto de cada marcación con PIN). Viven fuera de `Employee` y
+  `AttendanceRecord` para que ninguna consulta los devuelva por accidente. La clave del hash es
+  `API_TOKEN_ENCRYPTION_KEY` o `JWT_SECRET`: si cambia, hay que reasignar los PIN.
+  SQL: `prisma/patches/002-pin-confirmation.sql` (solo agrega tablas; ejecutarlo antes del código).
 - `Plan` y `PlanType` fueron eliminados. El modelo SaaS actual usa `Company.plan` (`free`/`paid`), `Company.subscriptionStatus`, `Company.subscriptionExpiresAt`, `Company.maxEmployees` y los modelos de facturación `BillingConfig` + `BillingInvoice` (integración **Cuenti Pay**). Wompi quedó deprecado.
 - `Company.maxEmployees` limita únicamente nuevos registros faciales, no la creación de empleados básicos.
 - `BillingConfig`: precios y credenciales Cuenti Pay leídos desde DB (`freeEmployeeLimit`, `priceCopPerEmployeeMonthly`, `priceUsdPerEmployeeMonthly`, `tipoDocumento`, `idProductoCop`, etc.). Nunca quemar precios/límites en UI.
@@ -207,6 +212,13 @@ carga en background.
   es null y el UI dice “rostro visible, no se pudo alinear”, no “buscando rostro”.
 - `POST /api/face/search`: `empty_gallery` si no hay embeddings; `no_match` si la
   distancia ≥ umbral (incluye `distance` y `candidates`). Umbral default 0.5.
+- **PIN de 4 dígitos, solo como confirmación** (`src/lib/pin-rules.ts`, `employee-pin.ts`,
+  `pin-fallback.ts`): rostro seguro → marca sin PIN; parecido pero no seguro (distancia < 0.70) →
+  tras 3 lecturas dudosas se ofrece "Marcar con PIN"; claramente otra persona → no marca aunque el
+  PIN sea correcto. `POST /api/face/pin-match` y `POST /api/attendance` (`pinConfirmation`) validan
+  PIN y rostro juntos con `verifyEmployeePin`. 5 fallos en 10 min bloquean ese rostro. Nunca
+  responder si el PIN existe. Gemelos que comparten el PIN solo se detectan revisando la foto
+  ("Con PIN" en `/attendance`).
 - Loop de cámara: `startFacePresenceLoop` (rAF + candado). No `setInterval` async.
 - Kiosco/registro **no** re-embeben fotos al abrir; solo usan `faceEmbedding` ya guardados.
 - **Escala de distancias:** coseno, no euclidiana. Los umbrales de la etapa face-api
