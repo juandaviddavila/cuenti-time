@@ -6,11 +6,14 @@ import { FACE_EMBEDDING_DIMENSIONS } from "@/lib/ai/pgvector";
 import { verifyEmployeePin } from "@/lib/employee-pin";
 import { PIN_CONFIRM_MAX_DISTANCE, PIN_PATTERN } from "@/lib/pin-rules";
 import { stringToBigint } from "@/lib/bigint";
+import { COMPANY_REQUIRED_MESSAGE, markingCompanyId } from "@/lib/marking-company";
 
 const pinMatchSchema = z.object({
   pin: z.string().regex(PIN_PATTERN),
   descriptor: z.array(z.number()).length(FACE_EMBEDDING_DIMENSIONS),
   source: z.enum(["kiosk", "registration"]),
+  /** Only honoured for the platform administrator. */
+  companyId: z.coerce.bigint().positive().optional(),
 });
 
 /** Tells who is in front of the camera from a doubtful face plus a PIN. */
@@ -21,16 +24,15 @@ export async function POST(request: NextRequest) {
   } catch {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
-  if (!session.companyId) {
-    return NextResponse.json({ error: "Ingrese con una cuenta de la empresa" }, { status: 403 });
-  }
-
   const parsed = pinMatchSchema.safeParse(await request.json().catch(() => null));
   if (!parsed.success) {
     return NextResponse.json({ error: "Datos inválidos" }, { status: 400 });
   }
 
-  const companyId = stringToBigint(session.companyId);
+  const companyId = markingCompanyId(session, parsed.data.companyId);
+  if (!companyId) {
+    return NextResponse.json({ error: COMPANY_REQUIRED_MESSAGE }, { status: 400 });
+  }
   const result = await verifyEmployeePin({
     companyId,
     userId: session.userId,

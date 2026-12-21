@@ -1,7 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
-import { requireSession, getCompanyFilter } from "@/lib/server-auth";
+import { requireSession } from "@/lib/server-auth";
+import { COMPANY_REQUIRED_MESSAGE, markingCompanyId } from "@/lib/marking-company";
 import { FACE_EMBEDDING_DIMENSIONS } from "@/lib/ai/pgvector";
 import { findNearestEmployees, resolveCompanyThreshold } from "@/lib/face-gallery";
 import { decideFaceMatch } from "@/lib/face-match-threshold";
@@ -10,6 +11,8 @@ import { stringToBigint } from "@/lib/bigint";
 
 const searchFaceSchema = z.object({
   descriptor: z.array(z.number()).length(FACE_EMBEDDING_DIMENSIONS),
+  /** Only honoured for the platform administrator. */
+  companyId: z.coerce.bigint().positive().optional(),
   branchId: z.coerce.bigint().positive().optional(),
   excludeEmployeeId: z.coerce.bigint().positive().optional(),
   /** Origen del intento; sin él (p. ej. anti-duplicados) no se registra. */
@@ -47,13 +50,34 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  const companyFilter = getCompanyFilter(session);
-  const companyThreshold = await resolveCompanyThreshold(
-    session.companyId ? stringToBigint(session.companyId) : null
-  );
+  const companyId = markingCompanyId(session, parsed.data.companyId);
+  // Only the platform administrator, looking for duplicates, may search everywhere.
+  const isDuplicateCheck = parsed.data.excludeEmployeeId !== undefined;
+  if (!companyId && !(isDuplicateCheck && session.role === "SAAS_SUPER_ADMIN")) {
+    return NextResponse.json({ error: COMPANY_REQUIRED_MESSAGE }, { status: 400 });
+  }
+  const companyThreshold = await resolveCompanyThreshold(companyId);
+  /** Whether the face belongs to a deactivated employee: says why it is not accepted. */
+  const isInactive = async (nearestActive: number): Promise<boolean> => {
+    if (!companyId || isDuplicateCheck) return false;
+    const [inactive] = await findNearestEmployees(parsed.data.descriptor, {
+      companyId,
+      status: "INACTIVE",
+      limit: 1,
+    });
+    return (
+      inactive !== undefined &&
+      decideFaceMatch({
+        bestDistance: inactive.distance,
+        secondDistance: nearestActive,
+        companyThreshold,
+        strict: true,
+      }).ok
+    );
+  };
 
   const matches = await findNearestEmployees(parsed.data.descriptor, {
-    companyId: companyFilter.companyId,
+    companyId: companyId ?? undefined,
     branchId: parsed.data.branchId,
     excludeEmployeeId: parsed.data.excludeEmployeeId,
     limit: 5,
@@ -64,12 +88,13 @@ export async function POST(request: NextRequest) {
 
   if (!best) {
     console.info("[face/search] empty_gallery", {
-      companyId: session.companyId,
+      companyId: companyId?.toString() ?? null,
       branchId: parsed.data.branchId?.toString() ?? null,
     });
     return NextResponse.json({
       match: null,
       reason: "empty_gallery",
+      inactive: await isInactive(Infinity),
       threshold: companyThreshold,
     });
   }
@@ -80,7 +105,7 @@ export async function POST(request: NextRequest) {
     bestDistance,
     secondDistance,
     companyThreshold,
-    strict: parsed.data.excludeEmployeeId !== undefined,
+    strict: isDuplicateCheck,
   });
 
   console.info("[face/search]", {
@@ -98,7 +123,7 @@ export async function POST(request: NextRequest) {
     void prisma.faceMatchAttempt
       .create({
         data: {
-          companyId: session.companyId ? stringToBigint(session.companyId) : null,
+          companyId,
           branchId: parsed.data.branchId ?? null,
           bestEmployeeId: stringToBigint(best.employeeId),
           secondEmployeeId: second ? stringToBigint(second.employeeId) : null,
@@ -124,7 +149,9 @@ export async function POST(request: NextRequest) {
   if (!decision.ok) {
     const doubtful = matches.filter((row) => isDoubtfulDistance(row.distance));
     // Best effort: marking by face must work even if the PIN table is missing.
+    const inactive = await isInactive(bestDistance);
     const pinAvailable =
+      !inactive &&
       parsed.data.source !== undefined &&
       doubtful.length > 0 &&
       (await prisma.employeePin
@@ -132,6 +159,7 @@ export async function POST(request: NextRequest) {
         .catch(() => 0)) > 0;
     return NextResponse.json({
       pinAvailable,
+      inactive,
       match: null,
       reason: decision.reason,
       threshold: companyThreshold,

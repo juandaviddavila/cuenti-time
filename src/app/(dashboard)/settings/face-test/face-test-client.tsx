@@ -5,6 +5,7 @@ import Link from "next/link";
 import { ArrowLeft, Copy, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
+import { MarkingCompanyGate } from "@/components/shared/marking-company-gate";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { detectFaceConsensus, loadModels } from "@/lib/ai/face-api-service";
 import { startFacePresenceLoop } from "@/lib/ai/face-detection-loop";
@@ -29,6 +30,7 @@ interface Answer {
 interface SearchResponse {
   match?: { fullName: string; photo?: string | null; distance: number } | null;
   distance?: number;
+  inactive?: boolean;
 }
 
 const VERDICTS = {
@@ -55,6 +57,14 @@ function readSaved(): FaceTestAttempt[] {
 }
 
 export function FaceTestClient() {
+  return (
+    <MarkingCompanyGate>
+      {(companyId) => <FaceTestScreen companyId={companyId} />}
+    </MarkingCompanyGate>
+  );
+}
+
+function FaceTestScreen({ companyId }: { companyId?: string }) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const arrivedRef = useRef<number | null>(null);
   const answerRef = useRef<Answer | null>(null);
@@ -125,7 +135,7 @@ export function FaceTestClient() {
           const response = await fetch("/api/face/search", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ descriptor: detection.descriptor }),
+            body: JSON.stringify({ descriptor: detection.descriptor, companyId }),
           });
           if (disposed) return;
           if (!response.ok) {
@@ -141,6 +151,7 @@ export function FaceTestClient() {
               milliseconds: performance.now() - arrived,
             });
           } else {
+            if (result.inactive) setMessage("Su registro está inactivo: actívelo en Empleados");
             giveUpIfLate(result.distance ?? null);
           }
         },
@@ -152,7 +163,7 @@ export function FaceTestClient() {
       stopLoop?.();
       stream?.getTracks().forEach((track) => track.stop());
     };
-  }, [showAnswer]);
+  }, [companyId, showAnswer]);
 
   const save = (next: FaceTestAttempt[]) => {
     setAttempts(next);

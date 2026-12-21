@@ -30,6 +30,7 @@ import { markTitle } from "@/lib/attendance/mark-title";
 import type { LunchMoment } from "@/lib/attendance/lunch-mark";
 import { confirmFaceWithPin, usePinFallback, type PinConfirmation } from "@/lib/pin-fallback";
 import { PinPad } from "@/components/shared/pin-pad";
+import { MarkingCompanyGate } from "@/components/shared/marking-company-gate";
 import { DEFAULT_FACE_MATCH_THRESHOLD } from "@/lib/face-match-threshold";
 import {
   decideAttendanceMarkType,
@@ -70,18 +71,20 @@ type FaceSearchOutcome =
   | { status: "ambiguous"; pinAvailable?: boolean }
   | { status: "weak"; distance?: number; pinAvailable?: boolean }
   | { status: "empty" }
+  | { status: "inactive" }
   | { status: "none"; distance?: number; pinAvailable?: boolean }
   | { status: "error" };
 
 async function searchFaceInDatabase(
   descriptor: number[],
-  quality?: IdentificationQuality
+  quality?: IdentificationQuality,
+  companyId?: string
 ): Promise<FaceSearchOutcome> {
   try {
     const response = await fetch("/api/face/search", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ descriptor, quality, source: "kiosk" }),
+      body: JSON.stringify({ descriptor, quality, source: "kiosk", companyId }),
     });
     if (!response.ok) return { status: "error" };
     const data = (await response.json()) as {
@@ -89,8 +92,10 @@ async function searchFaceInDatabase(
       reason?: string;
       distance?: number;
       pinAvailable?: boolean;
+      inactive?: boolean;
     };
     const { pinAvailable } = data;
+    if (data.inactive) return { status: "inactive" };
     if (data.reason === "empty_gallery") return { status: "empty" };
     if (data.reason === "ambiguous") return { status: "ambiguous", pinAvailable };
     if (data.reason === "weak_match") {
@@ -106,6 +111,14 @@ async function searchFaceInDatabase(
 const RESET_DELAY = 3_000;
 
 export default function KioskPage() {
+  return (
+    <MarkingCompanyGate>
+      {(companyId) => <KioskScreen companyId={companyId} />}
+    </MarkingCompanyGate>
+  );
+}
+
+function KioskScreen({ companyId }: { companyId?: string }) {
   const router = useRouter();
   const videoRef    = useRef<HTMLVideoElement>(null);
   const streamRef   = useRef<MediaStream | null>(null);
@@ -142,7 +155,7 @@ export default function KioskPage() {
 
   // ── Load branches ────────────────────────────────────────────────────────
   useEffect(() => {
-    fetch("/api/branches?pageSize=100")
+    fetch(`/api/branches?pageSize=100${companyId ? `&companyId=${companyId}` : ""}`)
       .then(r => r.json())
       .then((d: { data?: BranchOption[] }) => {
         const list = d.data ?? [];
@@ -150,12 +163,12 @@ export default function KioskPage() {
         if (list.length === 1) setBranchId(list[0].id);
       })
       .catch(() => {});
-  }, []);
+  }, [companyId]);
 
   // ── Load registered employees with face descriptors ──────────────────────
   useEffect(() => {
     if (!branchId) return;
-    fetch("/api/face/descriptors")
+    fetch(`/api/face/descriptors${companyId ? `?companyId=${companyId}` : ""}`)
       .then(r => r.json())
       .then(async (d: { data?: RegisteredEmp[]; faceMatchThreshold?: number }) => {
         if (typeof d.faceMatchThreshold === "number") {
@@ -165,7 +178,7 @@ export default function KioskPage() {
         setRegistered(list);
       })
       .catch(() => {});
-  }, [branchId]);
+  }, [branchId, companyId]);
 
   // ── Load models + start camera ───────────────────────────────────────────
   useEffect(() => {
@@ -272,7 +285,8 @@ export default function KioskPage() {
         setStatusMsg("Buscando identidad...");
         const serverOutcome = await searchFaceInDatabase(
           descriptor,
-          detection.quality
+          detection.quality,
+          companyId
         );
         if ("pinAvailable" in serverOutcome) noteDoubt(serverOutcome.pinAvailable);
         if (serverOutcome.status === "match") {
@@ -282,6 +296,12 @@ export default function KioskPage() {
             return;
           }
           void runIdentification(serverOutcome.match);
+          return;
+        }
+        if (serverOutcome.status === "inactive") {
+          stableHitsRef.current = 0;
+          softRetryUntilRef.current = Date.now() + FACE_SOFT_RETRY_COOLDOWN_MS;
+          setStatusMsg("Su registro está inactivo, hable con su administrador");
           return;
         }
         if (serverOutcome.status === "empty") {
@@ -436,7 +456,7 @@ export default function KioskPage() {
   /** The face is similar but not certain, and the PIN settles who it is. */
   async function submitPin(pin: string): Promise<string | null> {
     const padId = padIdRef.current;
-    const outcome = await confirmFaceWithPin(videoRef.current, pin, "kiosk");
+    const outcome = await confirmFaceWithPin(videoRef.current, pin, "kiosk", companyId);
     // The person gave up, or was recognized by face, while the PIN was checked.
     if (!pinOpenRef.current || padIdRef.current !== padId) return null;
     if ("error" in outcome) return outcome.error;

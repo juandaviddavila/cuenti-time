@@ -26,7 +26,7 @@ export async function resolveCompanyThreshold(
 }
 
 /**
- * Active employees closest to a face, nearest first. Uses the MINIMUM distance
+ * Employees (active unless told otherwise) closest to a face, nearest first. Uses the MINIMUM distance
  * among each employee's templates: frontal or turned, any of them can match.
  */
 export async function findNearestEmployees(
@@ -36,6 +36,7 @@ export async function findNearestEmployees(
     branchId?: bigint;
     employeeId?: bigint;
     excludeEmployeeId?: bigint;
+    status?: "ACTIVE" | "INACTIVE";
     limit: number;
   }
 ): Promise<FaceGalleryRow[]> {
@@ -54,7 +55,7 @@ export async function findNearestEmployees(
     FROM "FaceTemplate" t
     JOIN "Employee" e ON e."id" = t."employeeId"
     LEFT JOIN "Position" p ON p."id" = e."positionId"
-    WHERE e."status" = 'ACTIVE'
+    WHERE e."status"::text = ${options.status ?? "ACTIVE"}
       ${filter(Prisma.sql`e."companyId"`, options.companyId)}
       ${filter(Prisma.sql`e."branchId"`, options.branchId)}
       ${filter(Prisma.sql`e."id"`, options.employeeId)}

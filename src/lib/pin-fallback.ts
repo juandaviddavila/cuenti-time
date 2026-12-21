@@ -41,7 +41,8 @@ function photoOf(video: HTMLVideoElement): string | null {
 export async function confirmFaceWithPin(
   video: HTMLVideoElement | null,
   pin: string,
-  source: "kiosk" | "registration"
+  source: "kiosk" | "registration",
+  companyId?: string
 ): Promise<PinOutcome> {
   if (!video) return { error: "La cámara no está lista" };
   const { descriptor, issue } = await detectFaceConsensus(video);
@@ -51,7 +52,7 @@ export async function confirmFaceWithPin(
     const response = await fetch("/api/face/pin-match", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ pin, descriptor, source }),
+      body: JSON.stringify({ pin, descriptor, source, companyId }),
     });
     const data = (await response.json()) as { match?: PinMatch; error?: string };
     if (!response.ok || !data.match) {

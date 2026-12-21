@@ -1,12 +1,10 @@
-import { NextResponse } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
-import { requireSession, getCompanyFilter } from "@/lib/server-auth";
+import { requireSession } from "@/lib/server-auth";
+import { markingCompanyId } from "@/lib/marking-company";
 import { fromPgVector } from "@/lib/ai/pgvector";
-import {
-  clampFaceMatchThreshold,
-  DEFAULT_FACE_MATCH_THRESHOLD,
-} from "@/lib/face-match-threshold";
+import { resolveCompanyThreshold } from "@/lib/face-gallery";
 import { stringToBigint } from "@/lib/bigint";
 
 interface FaceDescriptorRow {
@@ -18,7 +16,7 @@ interface FaceDescriptorRow {
   descriptor: string | null;
 }
 
-export async function GET() {
+export async function GET(request: NextRequest) {
   let session;
   try {
     session = await requireSession();
@@ -26,10 +24,17 @@ export async function GET() {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
-  const companyFilter = getCompanyFilter(session);
-  const companyWhere = companyFilter.companyId
-    ? Prisma.sql`AND e."companyId" = ${companyFilter.companyId}`
-    : Prisma.empty;
+  const requested = request.nextUrl.searchParams.get("companyId");
+  const companyId = markingCompanyId(
+    session,
+    requested && /^\d+$/.test(requested) ? stringToBigint(requested) : undefined
+  );
+  // Face diagnostics compares every company for the platform administrator.
+  const companyWhere = companyId
+    ? Prisma.sql`AND e."companyId" = ${companyId}`
+    : session.role === "SAAS_SUPER_ADMIN"
+      ? Prisma.empty
+      : Prisma.sql`AND FALSE`;
 
   const employees = await prisma.$queryRaw<FaceDescriptorRow[]>`
     SELECT
@@ -46,16 +51,7 @@ export async function GET() {
       AND (e."faceEmbedding" IS NOT NULL OR e."photo" IS NOT NULL)
   `;
 
-  let faceMatchThreshold = DEFAULT_FACE_MATCH_THRESHOLD;
-  if (session.companyId) {
-    const company = await prisma.company.findUnique({
-      where: { id: stringToBigint(session.companyId) },
-      select: { faceMatchThreshold: true },
-    });
-    faceMatchThreshold = clampFaceMatchThreshold(
-      company?.faceMatchThreshold ?? DEFAULT_FACE_MATCH_THRESHOLD
-    );
-  }
+  const faceMatchThreshold = await resolveCompanyThreshold(companyId);
 
   return NextResponse.json({
     faceMatchThreshold,
