@@ -6,7 +6,7 @@ import Link from "next/link";
 import { Controller, useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
-import { Eye, EyeOff, Building2, CheckCircle2 } from "lucide-react";
+import { Building2, CheckCircle2 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -15,22 +15,14 @@ import { APP_NAME } from "@/lib/brand";
 import { BrandLockup } from "@/components/brand-lockup";
 import { PhoneInput } from "@/components/shared/phone-input";
 import { normalizeToE164 } from "@/lib/phone/e164";
+import { useTurnstile } from "@/hooks/use-turnstile";
 
 const registerSchema = z.object({
   name: z.string().min(2, "Nombre requerido"),
   email: z.string().email("Correo inválido"),
-  password: z
-    .string()
-    .min(8, "Mínimo 8 caracteres")
-    .regex(/[A-Z]/, "Debe contener al menos una mayúscula")
-    .regex(/[0-9]/, "Debe contener al menos un número"),
-  confirmPassword: z.string(),
   companyLegalName: z.string().min(2, "Razón social requerida"),
   companyTaxId: z.string().min(5, "NIT / Identificación fiscal requerida"),
   phoneE164: z.string().optional(),
-}).refine((d) => d.password === d.confirmPassword, {
-  message: "Las contraseñas no coinciden",
-  path: ["confirmPassword"],
 });
 
 type RegisterForm = z.infer<typeof registerSchema>;
@@ -40,9 +32,9 @@ const STEPS = ["Cuenta", "Empresa", "Confirmación"];
 export default function RegisterPage() {
   const router = useRouter();
   const [freeEmployeeLimit, setFreeEmployeeLimit] = useState<number | null>(null);
-  const [showPassword, setShowPassword] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
   const [step, setStep] = useState(0);
+  const { containerRef: turnstileRef, getHeaders: getTurnstileHeaders } = useTurnstile("register");
   const {
     register,
     handleSubmit,
@@ -67,7 +59,7 @@ export default function RegisterPage() {
 
   const nextStep = async () => {
     const fields: Record<number, (keyof RegisterForm)[]> = {
-      0: ["name", "email", "password", "confirmPassword"],
+      0: ["name", "email"],
       1: ["companyLegalName", "companyTaxId"],
     };
     const valid = await trigger(fields[step]);
@@ -79,7 +71,7 @@ export default function RegisterPage() {
     try {
       const res = await fetch("/api/auth/register", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", ...(await getTurnstileHeaders()) },
         body: JSON.stringify({
           ...data,
           phoneE164: normalizeToE164(data.phoneE164) ?? undefined,
@@ -159,6 +151,9 @@ export default function RegisterPage() {
                   className="h-11"
                   {...register("email")}
                 />
+                <p className="text-xs text-muted-foreground">
+                  Entrarás con un código que enviaremos a este correo.
+                </p>
                 {errors.email && <p className="text-destructive text-sm">{errors.email.message}</p>}
               </div>
               <div className="space-y-2">
@@ -173,37 +168,6 @@ export default function RegisterPage() {
                 <p className="text-xs text-muted-foreground">
                   Si lo agregas, podrás entrar con un código por WhatsApp.
                 </p>
-              </div>
-              <div className="space-y-2">
-                <Label>Contraseña</Label>
-                <div className="relative">
-                  <Input
-                    type={showPassword ? "text" : "password"}
-                    placeholder="Mínimo 8 caracteres"
-                    className="h-11 pr-10"
-                    {...register("password")}
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowPassword(!showPassword)}
-                    className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground"
-                  >
-                    {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                  </button>
-                </div>
-                {errors.password && <p className="text-destructive text-sm">{errors.password.message}</p>}
-              </div>
-              <div className="space-y-2">
-                <Label>Confirmar contraseña</Label>
-                <Input
-                  type="password"
-                  placeholder="Repite tu contraseña"
-                  className="h-11"
-                  {...register("confirmPassword")}
-                />
-                {errors.confirmPassword && (
-                  <p className="text-destructive text-sm">{errors.confirmPassword.message}</p>
-                )}
               </div>
               <Button type="button" onClick={nextStep} className="w-full h-11">
                 Continuar
@@ -287,6 +251,9 @@ export default function RegisterPage() {
             </div>
           )}
         </form>
+
+        {/* Cloudflare draws its challenge here only when it needs the visitor. */}
+        <div ref={turnstileRef} className="flex justify-center empty:hidden" />
 
         <p className="text-center text-sm text-muted-foreground">
           ¿Ya tienes cuenta?{" "}

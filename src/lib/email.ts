@@ -57,7 +57,7 @@ export function loginCodeEmailHtml(name: string, code: string) {
       <p>Usa este código para completar tu inicio de sesión en cuenti time:</p>
       <p style="margin:24px 0;font-size:32px;font-weight:bold;letter-spacing:8px;text-align:center;color:#f97316">${code}</p>
       <p>El código vence en 15 minutos.</p>
-      <p style="font-size:12px;color:#6b7280">Si no intentaste iniciar sesión, cambia tu contraseña de inmediato.</p>
+      <p style="font-size:12px;color:#6b7280">Si no intentaste iniciar sesión, ignora este mensaje y no compartas el código.</p>
     </div>
   `;
 }

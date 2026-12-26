@@ -1,13 +1,13 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { Prisma } from "@prisma/client";
-import bcrypt from "bcryptjs";
 import { prisma } from "@/lib/prisma";
 import { requireSession, getCompanyFilter } from "@/lib/server-auth";
 import { createAuditLog } from "@/lib/audit";
 import { resolveEffectiveRole } from "@/lib/super-admin-access";
 import { stringToBigint } from "@/lib/bigint";
 import { normalizeToE164 } from "@/lib/phone/e164";
+import { UNUSABLE_PASSWORD } from "@/lib/unusable-password";
 
 // ─── Schemas ──────────────────────────────────────────────────────────────────
 
@@ -24,7 +24,6 @@ const createUserSchema = z.object({
       return normalizeToE164(trimmed);
     })
     .refine((value) => value !== null, "Celular inválido"),
-  password: z.string().min(8).max(128),
   role: z
     .enum([
       "SAAS_SUPER_ADMIN",
@@ -154,7 +153,7 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  const { password, companyId, role, ...rest } = parsed.data;
+  const { companyId, role, ...rest } = parsed.data;
 
   if (role === "SAAS_SUPER_ADMIN") {
     return NextResponse.json(
@@ -173,15 +172,13 @@ export async function POST(request: NextRequest) {
   const resolvedCompanyId =
     session.role === "SAAS_SUPER_ADMIN" ? (companyId ? BigInt(companyId) : null) : session.companyId ? BigInt(session.companyId) : null;
 
-  const hashedPassword = await bcrypt.hash(password, 12);
-
   try {
     const user = await prisma.user.create({
       data: {
         ...rest,
         role,
         companyId: resolvedCompanyId,
-        password: hashedPassword,
+        password: UNUSABLE_PASSWORD,
       },
       select: {
         id: true,

@@ -6,7 +6,7 @@ import Link from "next/link";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
-import { Eye, EyeOff, ArrowLeft, Mail, KeyRound, MessageCircle } from "lucide-react";
+import { ArrowLeft, Mail, MessageCircle } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -19,11 +19,7 @@ import type { User } from "@/types/user";
 import { getPostLoginPath } from "@/lib/post-login-path";
 import { PhoneInput } from "@/components/shared/phone-input";
 import { normalizeToE164 } from "@/lib/phone/e164";
-
-const credentialsSchema = z.object({
-  email: z.string().email("Correo electrónico inválido"),
-  password: z.string().min(6, "La contraseña debe tener al menos 6 caracteres"),
-});
+import { useTurnstile } from "@/hooks/use-turnstile";
 
 const emailOnlySchema = z.object({
   email: z.string().email("Correo electrónico inválido"),
@@ -42,26 +38,21 @@ const codeSchema = z.object({
     .regex(/^\d{6}$/, "Ingresa el código de 6 dígitos"),
 });
 
-type CredentialsForm = z.infer<typeof credentialsSchema>;
 type EmailOnlyForm = z.infer<typeof emailOnlySchema>;
 type WhatsappForm = z.infer<typeof whatsappSchema>;
 type CodeForm = z.infer<typeof codeSchema>;
-type LoginMethod = "password" | "email_code" | "whatsapp";
+type LoginMethod = "email_code" | "whatsapp";
 
 export default function LoginPage() {
   const router = useRouter();
-  const [showPassword, setShowPassword] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
   const [isResending, setIsResending] = useState(false);
-  const [method, setMethod] = useState<LoginMethod>("password");
+  const [method, setMethod] = useState<LoginMethod>("email_code");
   const [step, setStep] = useState<"form" | "code">("form");
   const [pendingEmail, setPendingEmail] = useState("");
   const [pendingPhone, setPendingPhone] = useState("");
   const setUser = useAuthStore((s) => s.setUser);
-
-  const credentialsForm = useForm<CredentialsForm>({
-    resolver: zodResolver(credentialsSchema),
-  });
+  const { containerRef: turnstileRef, getHeaders: getTurnstileHeaders } = useTurnstile("login_code");
 
   const emailOnlyForm = useForm<EmailOnlyForm>({
     resolver: zodResolver(emailOnlySchema),
@@ -90,63 +81,12 @@ export default function LoginPage() {
     router.push(getPostLoginPath(user.role));
   };
 
-  const onPasswordSubmit = async (data: CredentialsForm) => {
-    setIsLoading(true);
-    try {
-      const res = await fetch("/api/auth/login", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ...data, method: "password" }),
-      });
-      const json = (await res.json()) as {
-        error?: string;
-        code?: string;
-        requiresLoginCode?: boolean;
-        message?: string;
-        email?: string;
-        devCode?: string;
-        user?: User;
-        accessToken?: string;
-      };
-
-      if (!res.ok) {
-        if (res.status === 403 && json.code === "EMAIL_NOT_VERIFIED") {
-          toast.info("Verifica tu correo con el código que te enviamos.");
-          router.push(`/verify-email?email=${encodeURIComponent(data.email)}`);
-          return;
-        }
-        throw new Error(json.error || "Error al iniciar sesión");
-      }
-
-      if (json.user && json.accessToken && !json.requiresLoginCode) {
-        finishWithSession(json.user, json.accessToken);
-        return;
-      }
-
-      if (!json.requiresLoginCode) {
-        throw new Error("Respuesta de inicio de sesión inválida");
-      }
-
-      setPendingEmail(json.email ?? data.email);
-      setStep("code");
-      codeForm.reset({ code: "" });
-      toast.success(json.message ?? "Revisa tu correo e ingresa el código");
-      if (json.devCode) {
-        toast.info(`Modo desarrollo: código ${json.devCode}`);
-      }
-    } catch (err: unknown) {
-      toast.error(err instanceof Error ? err.message : "Error al iniciar sesión");
-    } finally {
-      setIsLoading(false);
-    }
-  };
-
   const onEmailCodeSubmit = async (data: EmailOnlyForm) => {
     setIsLoading(true);
     try {
       const res = await fetch("/api/auth/login", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", ...(await getTurnstileHeaders()) },
         body: JSON.stringify({ email: data.email, method: "email_code" }),
       });
       const json = (await res.json()) as {
@@ -187,7 +127,7 @@ export default function LoginPage() {
       const phoneE164 = normalizeToE164(data.phoneE164);
       const res = await fetch("/api/auth/login", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", ...(await getTurnstileHeaders()) },
         body: JSON.stringify({ method: "whatsapp", phoneE164 }),
       });
       const json = (await res.json()) as {
@@ -257,7 +197,7 @@ export default function LoginPage() {
     try {
       const res = await fetch("/api/auth/login/resend", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", ...(await getTurnstileHeaders()) },
         body: JSON.stringify(
           pendingPhone
             ? { phoneE164: pendingPhone, channel: "whatsapp" }
@@ -312,24 +252,11 @@ export default function LoginPage() {
                   Iniciar sesión
                 </h2>
                 <p className="text-sm text-muted-foreground">
-                  Elige cómo quieres acceder a tu cuenta
+                  Elige dónde quieres recibir tu código de acceso
                 </p>
               </div>
 
-              <div className="grid grid-cols-3 gap-1 rounded-lg border p-1 bg-muted/40">
-                <button
-                  type="button"
-                  onClick={() => switchMethod("password")}
-                  className={cn(
-                    "flex items-center justify-center gap-1.5 rounded-md px-2 py-2 text-[11px] sm:text-sm font-medium transition-colors",
-                    method === "password"
-                      ? "bg-background text-foreground shadow-sm"
-                      : "text-muted-foreground hover:text-foreground"
-                  )}
-                >
-                  <KeyRound className="w-3.5 h-3.5 shrink-0" />
-                  Contraseña
-                </button>
+              <div className="grid grid-cols-2 gap-1 rounded-lg border p-1 bg-muted/40">
                 <button
                   type="button"
                   onClick={() => switchMethod("email_code")}
@@ -358,72 +285,7 @@ export default function LoginPage() {
                 </button>
               </div>
 
-              {method === "password" ? (
-                <form
-                  onSubmit={credentialsForm.handleSubmit(onPasswordSubmit)}
-                  className="space-y-5"
-                >
-                  <div className="space-y-2">
-                    <Label htmlFor="email">Correo electrónico</Label>
-                    <Input
-                      id="email"
-                      type="email"
-                      placeholder="admin@empresa.com"
-                      autoComplete="email"
-                      className="h-11 bg-background"
-                      {...credentialsForm.register("email")}
-                    />
-                    {credentialsForm.formState.errors.email && (
-                      <p className="text-destructive text-sm">
-                        {credentialsForm.formState.errors.email.message}
-                      </p>
-                    )}
-                  </div>
-
-                  <div className="space-y-2">
-                    <div className="flex items-center justify-between">
-                      <Label htmlFor="password">Contraseña</Label>
-                      <Link
-                        href="/forgot-password"
-                        className="text-xs text-muted-foreground hover:text-foreground transition-colors"
-                      >
-                        ¿Olvidaste tu contraseña?
-                      </Link>
-                    </div>
-                    <div className="relative">
-                      <Input
-                        id="password"
-                        type={showPassword ? "text" : "password"}
-                        placeholder="••••••••"
-                        autoComplete="current-password"
-                        className="h-11 bg-background pr-10"
-                        {...credentialsForm.register("password")}
-                      />
-                      <button
-                        type="button"
-                        onClick={() => setShowPassword(!showPassword)}
-                        className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
-                        aria-label={showPassword ? "Ocultar contraseña" : "Mostrar contraseña"}
-                      >
-                        {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                      </button>
-                    </div>
-                    {credentialsForm.formState.errors.password && (
-                      <p className="text-destructive text-sm">
-                        {credentialsForm.formState.errors.password.message}
-                      </p>
-                    )}
-                  </div>
-
-                  <Button
-                    type="submit"
-                    disabled={isLoading}
-                    className="w-full h-11 font-medium"
-                  >
-                    {isLoading ? "Verificando..." : "Continuar"}
-                  </Button>
-                </form>
-              ) : method === "email_code" ? (
+              {method === "email_code" ? (
                 <form
                   onSubmit={emailOnlyForm.handleSubmit(onEmailCodeSubmit)}
                   className="space-y-5"
@@ -444,7 +306,7 @@ export default function LoginPage() {
                       </p>
                     )}
                     <p className="text-xs text-muted-foreground">
-                      Te enviaremos un código de 6 dígitos. No necesitas contraseña.
+                      Te enviaremos un código de 6 dígitos.
                     </p>
                   </div>
 
@@ -550,6 +412,9 @@ export default function LoginPage() {
               </div>
             </>
           )}
+
+          {/* Cloudflare draws its challenge here only when it needs the visitor. */}
+          <div ref={turnstileRef} className="flex justify-center empty:hidden" />
 
           <p className="text-center text-sm text-muted-foreground">
             ¿No tienes cuenta?{" "}

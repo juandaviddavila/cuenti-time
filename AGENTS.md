@@ -83,7 +83,7 @@ La app de marketing no importa Prisma, JWT ni componentes internos del dashboard
 ### Estructura de rutas (App Router)
 ```
 src/app/
-├── (auth)/                  # Grupo sin sidebar: login, register, forgot-password, verify-email, pricing, subscription-expired
+├── (auth)/                  # Grupo sin sidebar: login, register, verify-email, pricing, subscription-expired
 ├── (dashboard)/             # Grupo con sidebar + header
 │   ├── layout.tsx           # Sidebar (md:) + Bottom Nav (móvil) + Header
 │   ├── dashboard/
@@ -355,7 +355,14 @@ src/app/api/
 
 ## Seguridad
 
-- Contraseñas: `bcryptjs` con salt rounds = 12
+- **Sin contraseñas:** se entra solo con un código de 6 dígitos por correo o WhatsApp, incluido `FACE_REGISTRAR` (tabletas).
+  Por eso el correo o el celular de cada usuario debe ser real. `User.password` sigue en la DB por compatibilidad y las cuentas
+  nuevas guardan `UNUSABLE_PASSWORD`.
+- **Anti-bot (Cloudflare Turnstile):** `src/lib/turnstile.ts` (servidor) y `src/hooks/use-turnstile.ts` (navegador). Protege
+  `auth/register` (acción `register`) y `auth/login`, `auth/login/resend`, `auth/resend-verification` (acción `login_code`);
+  el token viaja en `x-turnstile-token`. Vars: `TURNSTILE_SITE_KEY`, `TURNSTILE_SECRET_KEY`, `TURNSTILE_ENFORCE` (`true` bloquea;
+  otro valor solo registra en el log). Si falta una clave la verificación queda apagada. El dominio de la app debe estar en el
+  widget de Cloudflare. Con `true`, si Cloudflare no responde no se puede pedir código.
 - JWT: access token (15min) + refresh token sin `exp` (sesión permanente) en httpOnly cookie (maxAge 10 años)
 - Protección de rutas: `src/middleware.ts` valida JWT en cada request a `(dashboard)`
 - Datos biométricos: solo se guarda el embedding (vector numérico), nunca la imagen original en producción
@@ -389,9 +396,9 @@ src/app/api/
 - PostgreSQL local actual: `DATABASE_URL="postgresql://<user>:<password>@localhost:5432/cuenti_time"`
 
 ## Credenciales de seed (DB cuenti_time)
-- Super Admin: `<email>` / `Admin2024!`
-- Admin Empresa 1 (Distribuidora Andina): `<email>` / `Admin2024!`
-- Admin Empresa 2 (Textiles del Norte): `<email>` / `Admin2024!`
+- Entrar con código (en desarrollo aparece en pantalla). Super Admin: `<email>`
+- Admin Empresa 1 (Distribuidora Andina): `<email>`
+- Admin Empresa 2 (Textiles del Norte): `<email>`
 
 ## Seguridad — patrones obligatorios
 

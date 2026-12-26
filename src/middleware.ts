@@ -21,7 +21,6 @@ const REFRESH_COOKIE = {
 const PUBLIC_PATHS = [
   "/login",
   "/register",
-  "/forgot-password",
   "/verify-email",
   "/subscription-expired",
   "/pricing",
@@ -31,6 +30,7 @@ const PUBLIC_PATHS = [
   "/api/auth/login/verify",
   "/api/auth/login/resend",
   "/api/auth/register",
+  "/api/auth/turnstile",
   "/api/auth/verify-email",
   "/api/auth/resend-verification",
   "/api/auth/refresh",

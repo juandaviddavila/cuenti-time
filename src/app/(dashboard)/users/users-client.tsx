@@ -122,7 +122,6 @@ const createUserSchema = z.object({
   name: z.string().min(2, "Mínimo 2 caracteres"),
   email: z.string().email("Email inválido"),
   phoneE164: z.string().optional(),
-  password: z.string().min(8, "Mínimo 8 caracteres"),
   role: z.enum([
     "COMPANY_ADMIN",
     "BRANCH_SUPERVISOR",
@@ -179,7 +178,6 @@ export function UsersClient({
       name: "",
       email: "",
       phoneE164: "",
-      password: "",
       role: "REPORT_VIEWER",
       branchId: "",
       bypassGeofence: false,
@@ -214,7 +212,6 @@ export function UsersClient({
       name: "",
       email: "",
       phoneE164: "",
-      password: "",
       role: "REPORT_VIEWER",
       branchId: "",
       bypassGeofence: false,
@@ -501,6 +498,9 @@ export function UsersClient({
                         {...field}
                       />
                     </FormControl>
+                    <FormDescription>
+                      Debe ser un correo real: ahí recibirá el código para entrar.
+                    </FormDescription>
                     <FormMessage />
                   </FormItem>
                 )}
@@ -520,19 +520,6 @@ export function UsersClient({
                     <FormDescription>
                       Con este número podrá iniciar sesión por código de WhatsApp.
                     </FormDescription>
-                    <FormMessage />
-                  </FormItem>
-                )}
-              />
-              <FormField
-                control={form.control}
-                name="password"
-                render={({ field }) => (
-                  <FormItem>
-                    <FormLabel>Contraseña</FormLabel>
-                    <FormControl>
-                      <Input type="password" placeholder="••••••••" {...field} />
-                    </FormControl>
                     <FormMessage />
                   </FormItem>
                 )}

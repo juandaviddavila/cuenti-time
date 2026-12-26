@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { rateLimit } from "@/lib/rate-limit";
+import { checkTurnstile } from "@/lib/turnstile";
 import { sendEmail, verificationCodeEmailHtml } from "@/lib/email";
 import {
   generateVerificationCode,
@@ -24,6 +25,14 @@ export async function POST(request: NextRequest) {
     return NextResponse.json(
       { error: "Demasiados intentos. Espera unos minutos antes de reenviar." },
       { status: 429 }
+    );
+  }
+
+  const refusal = await checkTurnstile(request, "login_code");
+  if (refusal) {
+    return NextResponse.json(
+      { error: refusal.error, code: refusal.code },
+      { status: refusal.status }
     );
   }
 

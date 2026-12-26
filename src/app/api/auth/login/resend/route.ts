@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { rateLimit } from "@/lib/rate-limit";
+import { checkTurnstile } from "@/lib/turnstile";
 import { issueLoginOtp } from "@/lib/login-otp";
 import { normalizeToE164 } from "@/lib/phone/e164";
 
@@ -26,6 +27,14 @@ export async function POST(request: NextRequest) {
     return NextResponse.json(
       { error: "Demasiados intentos. Intenta de nuevo más tarde." },
       { status: 429 }
+    );
+  }
+
+  const refusal = await checkTurnstile(request, "login_code");
+  if (refusal) {
+    return NextResponse.json(
+      { error: refusal.error, code: refusal.code },
+      { status: refusal.status }
     );
   }
 

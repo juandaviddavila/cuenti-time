@@ -12,6 +12,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { APP_NAME, BRAND } from "@/lib/brand";
+import { useTurnstile } from "@/hooks/use-turnstile";
 
 const verifySchema = z.object({
   email: z.string().email("Correo inválido"),
@@ -29,6 +30,7 @@ export function VerifyEmailForm() {
   const [isLoading, setIsLoading] = useState(false);
   const [isResending, setIsResending] = useState(false);
   const [verified, setVerified] = useState(false);
+  const { containerRef: turnstileRef, getHeaders: getTurnstileHeaders } = useTurnstile("login_code");
 
   const {
     register,
@@ -75,7 +77,7 @@ export function VerifyEmailForm() {
     try {
       const res = await fetch("/api/auth/resend-verification", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", ...(await getTurnstileHeaders()) },
         body: JSON.stringify({ email }),
       });
       const json = (await res.json()) as { error?: string; message?: string; devCode?: string };
@@ -157,6 +159,7 @@ export function VerifyEmailForm() {
           Volver a iniciar sesión
         </Link>
       </div>
+      <div ref={turnstileRef} className="flex justify-center empty:hidden" />
     </div>
   );
 }

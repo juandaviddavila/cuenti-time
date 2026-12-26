@@ -14,8 +14,6 @@ import { Textarea } from "@/components/ui/textarea";
 import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Form, FormControl, FormDescription, FormField, FormItem, FormLabel, FormMessage } from "@/components/ui/form";
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
-import { Label } from "@/components/ui/label";
 import { PageHeader } from "@/components/shared/page-header";
 import {
   DEFAULT_FACE_MATCH_THRESHOLD,
@@ -70,18 +68,6 @@ function recipientsToJson(text: string): string | null {
   return JSON.stringify(emails);
 }
 
-const pwdSchema = z
-  .object({
-    current: z.string().min(1, "Requerido"),
-    newPwd: z.string().min(8, "Mínimo 8 caracteres"),
-    confirm: z.string(),
-  })
-  .refine((d) => d.newPwd === d.confirm, {
-    message: "Las contraseñas no coinciden",
-    path: ["confirm"],
-  });
-type PwdForm = z.infer<typeof pwdSchema>;
-
 export interface CompanySettings {
   id: string;
   name: string;
@@ -114,7 +100,6 @@ export function SettingsClient({
 }: Props) {
   const [saving, setSaving] = useState(false);
   const [savingOps, setSavingOps] = useState(false);
-  const [pwdOpen, setPwdOpen] = useState(false);
   const [notifs, setNotifs] = useState({
     lateArrivals: true,
     facialFailures: true,
@@ -147,11 +132,6 @@ export function SettingsClient({
       faceMatchThreshold:
         company?.faceMatchThreshold ?? DEFAULT_FACE_MATCH_THRESHOLD,
     },
-  });
-
-  const pwdForm = useForm<PwdForm>({
-    resolver: zodResolver(pwdSchema),
-    defaultValues: { current: "", newPwd: "", confirm: "" },
   });
 
   async function onSaveCompany(values: CompanyForm) {
@@ -211,29 +191,6 @@ export function SettingsClient({
       toast.error(err instanceof Error ? err.message : "Error al guardar");
     } finally {
       setSavingOps(false);
-    }
-  }
-
-  async function onChangePwd(values: PwdForm) {
-    setSaving(true);
-    try {
-      const res = await fetch("/api/auth/change-password", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          currentPassword: values.current,
-          newPassword: values.newPwd,
-        }),
-      });
-      const json = (await res.json().catch(() => ({}))) as { error?: string; message?: string };
-      if (!res.ok) throw new Error(json.error ?? "No se pudo cambiar la contraseña");
-      toast.success(json.message ?? "Contraseña actualizada exitosamente");
-      setPwdOpen(false);
-      pwdForm.reset();
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Error al cambiar la contraseña");
-    } finally {
-      setSaving(false);
     }
   }
 
@@ -632,20 +589,16 @@ export function SettingsClient({
           <Card>
             <CardHeader>
               <CardTitle className="text-base">Seguridad de cuenta</CardTitle>
-              <CardDescription>Gestiona tu contraseña y acceso.</CardDescription>
+              <CardDescription>Gestiona el acceso a tu cuenta.</CardDescription>
             </CardHeader>
             <CardContent className="space-y-4">
               <div className="flex items-center justify-between p-4 rounded-lg bg-muted/50">
                 <div>
-                  <p className="text-sm font-medium">Contraseña</p>
+                  <p className="text-sm font-medium">Inicio de sesión</p>
                   <p className="text-xs text-muted-foreground">
-                    Última actualización: desconocida
+                    Entras con un código que enviamos a tu correo o WhatsApp.
                   </p>
                 </div>
-                <Button variant="outline" size="sm" onClick={() => setPwdOpen(true)}>
-                  <Lock className="w-4 h-4 mr-2" />
-                  Cambiar
-                </Button>
               </div>
               <div className="flex items-center justify-between p-4 rounded-lg bg-muted/50">
                 <div>
@@ -666,41 +619,6 @@ export function SettingsClient({
           </Card>
         </TabsContent>
       </Tabs>
-
-      <Dialog open={pwdOpen} onOpenChange={setPwdOpen}>
-        <DialogContent className="max-w-sm">
-          <DialogHeader>
-            <DialogTitle>Cambiar contraseña</DialogTitle>
-          </DialogHeader>
-          <Form {...pwdForm}>
-            <form onSubmit={pwdForm.handleSubmit(onChangePwd)} className="space-y-4">
-              {(["current", "newPwd", "confirm"] as const).map((f) => (
-                <div key={f} className="space-y-1">
-                  <Label>
-                    {f === "current"
-                      ? "Contraseña actual"
-                      : f === "newPwd"
-                        ? "Nueva contraseña"
-                        : "Confirmar contraseña"}
-                  </Label>
-                  <Input type="password" {...pwdForm.register(f)} />
-                  {pwdForm.formState.errors[f] && (
-                    <p className="text-xs text-red-500">
-                      {pwdForm.formState.errors[f]?.message}
-                    </p>
-                  )}
-                </div>
-              ))}
-              <DialogFooter>
-                <Button type="button" variant="outline" onClick={() => setPwdOpen(false)}>
-                  Cancelar
-                </Button>
-                <Button type="submit">Actualizar</Button>
-              </DialogFooter>
-            </form>
-          </Form>
-        </DialogContent>
-      </Dialog>
     </div>
   );
 }

@@ -1,8 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
-import bcrypt from "bcryptjs";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { rateLimit } from "@/lib/rate-limit";
+import { UNUSABLE_PASSWORD } from "@/lib/unusable-password";
+import { checkTurnstile } from "@/lib/turnstile";
 import { sendEmail, verificationCodeEmailHtml } from "@/lib/email";
 import { getBillingConfig } from "@/lib/billing/config";
 import {
@@ -15,12 +16,6 @@ import { normalizeToE164 } from "@/lib/phone/e164";
 const registerSchema = z.object({
   name: z.string().min(2).max(100).trim(),
   email: z.string().email().max(254).toLowerCase().trim(),
-  password: z
-    .string()
-    .min(8, "Mínimo 8 caracteres")
-    .max(128)
-    .regex(/[A-Z]/, "Debe contener al menos una mayúscula")
-    .regex(/[0-9]/, "Debe contener al menos un número"),
   companyLegalName: z.string().min(2).max(200).trim(),
   companyTaxId: z.string().min(5).max(30).trim(),
   phoneE164: z.string().optional(),
@@ -41,6 +36,14 @@ export async function POST(request: NextRequest) {
     );
   }
 
+  const refusal = await checkTurnstile(request, "register");
+  if (refusal) {
+    return NextResponse.json(
+      { error: refusal.error, code: refusal.code },
+      { status: refusal.status }
+    );
+  }
+
   // ── Input validation ──────────────────────────────────────────────────────
   let body: unknown;
   try {
@@ -57,8 +60,7 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  const { name, email, password, companyLegalName, companyTaxId } =
-    parsed.data;
+  const { name, email, companyLegalName, companyTaxId } = parsed.data;
   const phoneE164 = normalizeToE164(parsed.data.phoneE164);
 
   try {
@@ -93,7 +95,6 @@ export async function POST(request: NextRequest) {
     }
 
     const billingConfig = await getBillingConfig();
-    const hashedPassword = await bcrypt.hash(password, 12);
     const verificationCode = generateVerificationCode();
     const verificationToken = await hashVerificationCode(verificationCode);
     const verificationExpiresAt = getVerificationExpiry();
@@ -133,7 +134,7 @@ export async function POST(request: NextRequest) {
           name,
           email,
           phoneE164,
-          password: hashedPassword,
+          password: UNUSABLE_PASSWORD,
           role: "COMPANY_ADMIN",
           companyId: company.id,
           emailVerificationToken: verificationToken,

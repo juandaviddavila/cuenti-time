@@ -1,17 +1,15 @@
 import { NextRequest, NextResponse } from "next/server";
-import bcrypt from "bcryptjs";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { rateLimit } from "@/lib/rate-limit";
-import { createAuthenticatedLoginResponse } from "@/lib/login-session";
+import { checkTurnstile } from "@/lib/turnstile";
 import { issueLoginOtp } from "@/lib/login-otp";
 import { normalizeToE164 } from "@/lib/phone/e164";
 
 const loginSchema = z
   .object({
-    method: z.enum(["password", "email_code", "whatsapp"]).default("password"),
+    method: z.enum(["email_code", "whatsapp"]).default("email_code"),
     email: z.string().trim().toLowerCase().email().max(254).optional(),
-    password: z.string().min(1).max(128).optional(),
     phoneE164: z.string().optional(),
   })
   .superRefine((data, ctx) => {
@@ -32,31 +30,19 @@ const loginSchema = z
         message: "El correo es requerido",
       });
     }
-    if (data.method === "password" && !data.password) {
-      ctx.addIssue({
-        code: "custom",
-        path: ["password"],
-        message: "La contraseña es requerida",
-      });
-    }
   });
 
-const LOGIN_WITHOUT_OTP_ROLES = new Set(["FACE_REGISTRAR"]);
+/** Their first login code already proves they own the inbox. */
+const UNVERIFIED_EMAIL_ALLOWED_ROLES = new Set(["FACE_REGISTRAR"]);
 
 const userSelect = {
   id: true,
   name: true,
   email: true,
   phoneE164: true,
-  password: true,
   status: true,
   emailVerifiedAt: true,
   role: true,
-  companyId: true,
-  avatar: true,
-  bypassGeofence: true,
-  canManageIntegrations: true,
-  createdAt: true,
 } as const;
 
 export async function POST(request: NextRequest) {
@@ -76,6 +62,14 @@ export async function POST(request: NextRequest) {
     );
   }
 
+  const refusal = await checkTurnstile(request, "login_code");
+  if (refusal) {
+    return NextResponse.json(
+      { error: refusal.error, code: refusal.code },
+      { status: refusal.status }
+    );
+  }
+
   let body: unknown;
   try {
     body = await request.json();
@@ -91,7 +85,7 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  const { email, password, method } = parsed.data;
+  const { email, method } = parsed.data;
   const phoneE164 = normalizeToE164(parsed.data.phoneE164);
 
   try {
@@ -127,45 +121,6 @@ export async function POST(request: NextRequest) {
       return NextResponse.json(payload);
     }
 
-    if (method === "email_code") {
-      if (!user) {
-        return NextResponse.json(
-          { error: "El correo no está registrado", code: "EMAIL_NOT_FOUND" },
-          { status: 404 }
-        );
-      }
-      if (user.status === "INACTIVE") {
-        return NextResponse.json(
-          { error: "Esta cuenta está inactiva", code: "ACCOUNT_INACTIVE" },
-          { status: 403 }
-        );
-      }
-
-      if (!user.emailVerifiedAt && !LOGIN_WITHOUT_OTP_ROLES.has(user.role)) {
-        return NextResponse.json(
-          {
-            error: "Debes verificar tu correo antes de iniciar sesión",
-            code: "EMAIL_NOT_VERIFIED",
-            email: user.email,
-          },
-          { status: 403 }
-        );
-      }
-
-      const payload = await issueLoginOtp({ user, channel: "email" });
-      if (!payload.ok) {
-        return NextResponse.json({ error: payload.error }, { status: payload.status });
-      }
-      return NextResponse.json(payload);
-    }
-
-    const dummyHash =
-      "$2b$12$invalidhashtopreventtimingattacksonuserenumeration00000";
-    const passwordValid = await bcrypt.compare(
-      password ?? "",
-      user?.password ?? dummyHash
-    );
-
     if (!user) {
       return NextResponse.json(
         { error: "El correo no está registrado", code: "EMAIL_NOT_FOUND" },
@@ -178,11 +133,8 @@ export async function POST(request: NextRequest) {
         { status: 403 }
       );
     }
-    if (!passwordValid) {
-      return NextResponse.json({ error: "Credenciales inválidas" }, { status: 401 });
-    }
 
-    if (!user.emailVerifiedAt && !LOGIN_WITHOUT_OTP_ROLES.has(user.role)) {
+    if (!user.emailVerifiedAt && !UNVERIFIED_EMAIL_ALLOWED_ROLES.has(user.role)) {
       return NextResponse.json(
         {
           error: "Debes verificar tu correo antes de iniciar sesión",
@@ -191,10 +143,6 @@ export async function POST(request: NextRequest) {
         },
         { status: 403 }
       );
-    }
-
-    if (LOGIN_WITHOUT_OTP_ROLES.has(user.role)) {
-      return createAuthenticatedLoginResponse(user);
     }
 
     const payload = await issueLoginOtp({ user, channel: "email" });

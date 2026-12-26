@@ -34,19 +34,6 @@ export interface AuthPayload {
   name: string;
 }
 
-export interface LoginRequest {
-  email: string;
-  password: string;
-}
-
-export interface RegisterRequest {
-  name: string;
-  email: string;
-  password: string;
-  companyLegalName: string;
-  companyTaxId: string;
-}
-
 export interface AuthResponse {
   user: User;
   accessToken: string;
