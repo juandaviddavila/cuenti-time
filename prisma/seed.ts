@@ -1,5 +1,5 @@
 import { PrismaClient, UserRole, Status, DocumentType, AttendanceType, ValidationResult } from "@prisma/client";
-import bcrypt from "bcryptjs";
+import { UNUSABLE_PASSWORD } from "../src/lib/unusable-password";
 
 const prisma = new PrismaClient();
 
@@ -7,20 +7,19 @@ async function main() {
   console.log("🌱 Iniciando seed de FaceAccess SaaS...");
 
   // ─── Super Admin ────────────────────────────────────────────────────────────
-  const superAdminPassword = await bcrypt.hash("Admin2024!", 12);
   await prisma.user.upsert({
     where: { email: "superadmin@cuenti.com" },
     update: { emailVerifiedAt: new Date(), emailVerificationToken: null, emailVerificationExpiresAt: null },
     create: {
       name: "Super Administrador",
       email: "superadmin@cuenti.com",
-      password: superAdminPassword,
+      password: UNUSABLE_PASSWORD,
       role: UserRole.SAAS_SUPER_ADMIN,
       status: Status.ACTIVE,
       emailVerifiedAt: new Date(),
     },
   });
-  console.log("✅ Super admin creado: superadmin@cuenti.com / Admin2024!");
+  console.log("✅ Super admin creado: superadmin@cuenti.com");
 
   // ─── Company 1 ─────────────────────────────────────────────────────────────
   const company1 = await prisma.company.upsert({
@@ -142,7 +141,6 @@ async function main() {
   console.log("✅ Sucursales creadas");
 
   // ─── Users ─────────────────────────────────────────────────────────────────
-  const adminPassword = await bcrypt.hash("Admin2024!", 12);
 
   await prisma.user.upsert({
     where: { email: "admin.distribuidora@cuenti.com" },
@@ -151,7 +149,7 @@ async function main() {
       companyId: company1.id,
       name: "Ricardo Torres",
       email: "admin.distribuidora@cuenti.com",
-      password: adminPassword,
+      password: UNUSABLE_PASSWORD,
       role: UserRole.COMPANY_ADMIN,
       status: Status.ACTIVE,
       emailVerifiedAt: new Date(),
@@ -165,7 +163,7 @@ async function main() {
       companyId: company1.id,
       name: "Luisa Fernández",
       email: "supervisor.distribuidora@cuenti.com",
-      password: adminPassword,
+      password: UNUSABLE_PASSWORD,
       role: UserRole.BRANCH_SUPERVISOR,
       status: Status.ACTIVE,
       branchId: branch1.id,
@@ -180,7 +178,7 @@ async function main() {
       companyId: company2.id,
       name: "Jorge Herrera",
       email: "admin.textiles@cuenti.com",
-      password: adminPassword,
+      password: UNUSABLE_PASSWORD,
       role: UserRole.COMPANY_ADMIN,
       status: Status.ACTIVE,
       emailVerifiedAt: new Date(),
@@ -188,8 +186,8 @@ async function main() {
   });
 
   console.log("✅ Usuarios creados");
-  console.log("   admin.distribuidora@cuenti.com / Admin2024!");
-  console.log("   admin.textiles@cuenti.com / Admin2024!");
+  console.log("   admin.distribuidora@cuenti.com");
+  console.log("   admin.textiles@cuenti.com");
 
   // ─── Positions ─────────────────────────────────────────────────────────────
   const company1Positions = new Map<string, bigint>();
@@ -479,9 +477,9 @@ async function main() {
   console.log("✅ Logs de validación fallida creados");
   console.log("\n🎉 Seed completado exitosamente!");
   console.log("\n📋 Credenciales de acceso:");
-  console.log("   Super Admin: superadmin@cuenti.com / Admin2024!");
-  console.log("   Admin Empresa 1: admin.distribuidora@cuenti.com / Admin2024!");
-  console.log("   Admin Empresa 2: admin.textiles@cuenti.com / Admin2024!");
+  console.log("   Super Admin: superadmin@cuenti.com");
+  console.log("   Admin Empresa 1: admin.distribuidora@cuenti.com");
+  console.log("   Admin Empresa 2: admin.textiles@cuenti.com");
 }
 
 main()

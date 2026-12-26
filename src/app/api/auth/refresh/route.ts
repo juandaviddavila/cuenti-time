@@ -37,7 +37,9 @@ export async function POST(request: NextRequest) {
       },
     });
 
-    if (!user || user.status !== "ACTIVE" || !user.emailVerifiedAt) {
+    // Tablets may enter by WhatsApp without ever verifying the email, as in login.
+    const emailAccepted = Boolean(user?.emailVerifiedAt) || user?.role === "FACE_REGISTRAR";
+    if (!user || user.status !== "ACTIVE" || !emailAccepted) {
       const response = NextResponse.json(
         { error: "Sesión no válida" },
         { status: 401 }

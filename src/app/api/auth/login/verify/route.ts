@@ -1,10 +1,13 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
-import { rateLimit } from "@/lib/rate-limit";
+import { isRateLimited, rateLimit } from "@/lib/rate-limit";
 import { verifyVerificationCode } from "@/lib/verification-code";
 import { createAuthenticatedLoginResponse } from "@/lib/login-session";
 import { normalizeToE164 } from "@/lib/phone/e164";
+
+/** Per account, whatever the address: the code is the only key to the account. */
+const CODE_FAILURES = { limit: 10, windowMs: 15 * 60_000 };
 
 const verifyLoginSchema = z
   .object({
@@ -119,8 +122,16 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    const failuresKey = `login-verify-user:${user.id}`;
+    if (isRateLimited(failuresKey, CODE_FAILURES)) {
+      return NextResponse.json(
+        { error: "Demasiados códigos incorrectos. Intenta de nuevo en 15 minutos." },
+        { status: 429 }
+      );
+    }
     const valid = await verifyVerificationCode(code, user.loginOtpHash);
     if (!valid) {
+      rateLimit(failuresKey, CODE_FAILURES);
       return NextResponse.json({ error: "Código incorrecto" }, { status: 400 });
     }
 
