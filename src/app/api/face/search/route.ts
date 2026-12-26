@@ -150,12 +150,23 @@ export async function POST(request: NextRequest) {
     const doubtful = matches.filter((row) => isDoubtfulDistance(row.distance));
     // Best effort: marking by face must work even if the PIN table is missing.
     const inactive = await isInactive(bestDistance);
+    // Offered when a similar employee has a PIN, or when somebody in the company
+    // may mark with the PIN alone. It never says who.
     const pinAvailable =
       !inactive &&
       parsed.data.source !== undefined &&
-      doubtful.length > 0 &&
+      companyId !== null &&
       (await prisma.employeePin
-        .count({ where: { employeeId: { in: doubtful.map((row) => stringToBigint(row.employeeId)) } } })
+        .count({
+          where: {
+            OR: [
+              { companyId, pinOnly: true, employee: { status: "ACTIVE" } },
+              ...(doubtful.length > 0
+                ? [{ employeeId: { in: doubtful.map((row) => stringToBigint(row.employeeId)) } }]
+                : []),
+            ],
+          },
+        })
         .catch(() => 0)) > 0;
     return NextResponse.json({
       pinAvailable,

@@ -5,30 +5,66 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Switch } from "@/components/ui/switch";
 import {
   Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
 } from "@/components/ui/dialog";
 import { PIN_LENGTH } from "@/lib/pin-rules";
 
+interface PinState {
+  hasPin: boolean;
+  pinOnly: boolean;
+}
+
 interface Props {
-  employee: { id: string; fullName: string; hasPin?: boolean } | null;
+  employee: { id: string; fullName: string; hasPin?: boolean; pinOnly?: boolean } | null;
+  /** Only administrators may let an employee mark with the PIN alone. */
+  canAllowPinOnly: boolean;
   onClose: () => void;
-  onChange: (employeeId: string, hasPin: boolean) => void;
+  onChange: (employeeId: string, state: Partial<PinState>) => void;
 }
 
 /** Assigns the PIN that confirms a doubtful face. It can be read only once. */
-export function EmployeePinDialog({ employee, onClose, onChange }: Props) {
+export function EmployeePinDialog({ employee, canAllowPinOnly, onClose, onChange }: Props) {
   const [value, setValue] = useState("");
   const [assigned, setAssigned] = useState<string | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [pinOnly, setPinOnly] = useState(false);
   const employeeId = employee?.id;
+  const initialPinOnly = employee?.pinOnly ?? false;
 
   useEffect(() => {
     setValue("");
     setAssigned(null);
     setError("");
-  }, [employeeId]);
+    setPinOnly(initialPinOnly);
+  }, [employeeId, initialPinOnly]);
+
+  async function changePinOnly(next: boolean) {
+    if (!employeeId || busy) return;
+    setBusy(true);
+    setError("");
+    try {
+      const response = await fetch(`/api/employees/${employeeId}/pin`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ pinOnly: next }),
+      });
+      const data = (await response.json().catch(() => ({}))) as { error?: string };
+      if (!response.ok) {
+        setError(data.error ?? "No se pudo guardar el cambio");
+        return;
+      }
+      setPinOnly(next);
+      onChange(employeeId, { pinOnly: next });
+      toast.success(next ? "Puede marcar solo con PIN" : "Vuelve a necesitar el rostro");
+    } catch {
+      setError("Sin conexión con el servidor");
+    } finally {
+      setBusy(false);
+    }
+  }
 
   async function send(method: "PUT" | "DELETE", pin?: string) {
     if (!employeeId || busy) return;
@@ -45,7 +81,7 @@ export function EmployeePinDialog({ employee, onClose, onChange }: Props) {
         setError(data.error ?? "No se pudo guardar el PIN");
         return;
       }
-      onChange(employeeId, method === "PUT");
+      onChange(employeeId, method === "PUT" ? { hasPin: true } : { hasPin: false, pinOnly: false });
       if (method === "PUT") {
         setAssigned(data.pin ?? null);
       } else {
@@ -65,7 +101,9 @@ export function EmployeePinDialog({ employee, onClose, onChange }: Props) {
         <DialogHeader>
           <DialogTitle>PIN de {employee?.fullName}</DialogTitle>
           <DialogDescription>
-            Solo se pide cuando el rostro se parece pero no es seguro. No reemplaza al rostro.
+            {pinOnly
+              ? "Puede marcar con el PIN aunque la cámara no lo reconozca. Se guarda su foto."
+              : "Solo se pide cuando el rostro se parece pero no es seguro. No reemplaza al rostro."}
           </DialogDescription>
         </DialogHeader>
         {assigned ? (
@@ -97,6 +135,23 @@ export function EmployeePinDialog({ employee, onClose, onChange }: Props) {
                 Generar
               </Button>
             </div>
+            {employee?.hasPin && canAllowPinOnly && (
+              <div className="flex items-start justify-between gap-3 rounded-lg border p-3">
+                <div className="space-y-1">
+                  <Label htmlFor="employee-pin-only">Puede marcar solo con PIN</Label>
+                  <p className="text-xs text-muted-foreground">
+                    Para quien la cámara no reconoce. Cualquiera que sepa su PIN podría marcar por esa persona:
+                    revise las marcas &quot;Con PIN&quot; en Asistencia.
+                  </p>
+                </div>
+                <Switch
+                  id="employee-pin-only"
+                  checked={pinOnly}
+                  disabled={busy}
+                  onCheckedChange={(next) => void changePinOnly(next)}
+                />
+              </div>
+            )}
             {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
           </form>
         )}

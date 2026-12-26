@@ -37,7 +37,7 @@ export default async function EmployeesPage() {
       include: {
         branch: { select: { name: true } },
         position: { select: { id: true, name: true } },
-        pin: { select: { id: true } },
+        pin: { select: { id: true, pinOnly: true } },
       },
       orderBy: { createdAt: "desc" },
     }),
@@ -69,6 +69,7 @@ export default async function EmployeesPage() {
         status: e.status,
         faceRegistered: e.faceRegistered,
         hasPin: e.pin !== null,
+        pinOnly: e.pin?.pinOnly ?? false,
         faceRegisteredAt: e.faceRegisteredAt?.toISOString() ?? undefined,
         hireDate: e.hireDate?.toISOString() ?? undefined,
         internalCode: e.internalCode ?? undefined,

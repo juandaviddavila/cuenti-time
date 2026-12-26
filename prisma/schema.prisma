@@ -360,6 +360,8 @@ model EmployeePin {
   employeeId BigInt   @unique
   /// Keyed hash (HMAC), unique per company: a PIN points to one employee.
   pinHash    String
+  /// The employee may mark with the PIN even when the camera does not recognize the face.
+  pinOnly    Boolean  @default(false)
   createdAt  DateTime @default(now())
   updatedAt  DateTime @updatedAt
   employee   Employee @relation(fields: [employeeId], references: [id], onDelete: Cascade)

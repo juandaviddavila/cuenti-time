@@ -28,6 +28,21 @@ describe("PIN as confirmation of a doubtful face", () => {
   });
 });
 
+describe("employees allowed to mark with the PIN alone", () => {
+  it("accepts the owner even when the camera does not recognize the face", () => {
+    assert.equal(canPinConfirm({ ownerId: "1", ownerDistance: 0.95, nearestDistance: 0.9, certainEmployeeId: null, pinOnly: true }), true);
+    assert.equal(canPinConfirm({ ownerId: "1", ownerDistance: 0.68, nearestDistance: 0.5, certainEmployeeId: null, pinOnly: true }), true);
+  });
+
+  it("still rejects the PIN when the face is certainly another employee", () => {
+    assert.equal(canPinConfirm({ ownerId: "1", ownerDistance: 0.9, nearestDistance: 0.3, certainEmployeeId: "2", pinOnly: true }), false);
+  });
+
+  it("still requires a registered face for the owner", () => {
+    assert.equal(canPinConfirm({ ownerId: "1", ownerDistance: null, nearestDistance: 0.6, certainEmployeeId: null, pinOnly: true }), false);
+  });
+});
+
 describe("weak PINs", () => {
   it("rejects repeated digits and straight runs only", () => {
     for (const pin of ["0000", "7777", "1234", "0123", "4321", "9876"]) assert.equal(isWeakPin(pin), true, pin);

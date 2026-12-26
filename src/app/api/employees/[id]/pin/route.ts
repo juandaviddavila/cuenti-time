@@ -11,6 +11,10 @@ import { stringToBigint } from "@/lib/bigint";
 type RouteParams = { params: { id: string } };
 
 const CAN_MANAGE = new Set(["SAAS_SUPER_ADMIN", "COMPANY_ADMIN", "FACE_REGISTRAR"]);
+/** Marking with the PIN alone weakens the face check, so only administrators decide it. */
+const CAN_ALLOW_PIN_ONLY = new Set(["SAAS_SUPER_ADMIN", "COMPANY_ADMIN"]);
+
+const pinOnlySchema = z.object({ pinOnly: z.boolean() });
 
 /** Without `pin`, the server picks a free one. */
 const setPinSchema = z.object({
@@ -95,6 +99,42 @@ export async function PUT(request: NextRequest, { params }: RouteParams) {
     return NextResponse.json({ pin }, { headers: { "Cache-Control": "no-store" } });
   }
   return NextResponse.json({ error: "No quedan PIN disponibles" }, { status: 409 });
+}
+
+/** Allows or forbids marking with the PIN when the camera does not recognize the face. */
+export async function PATCH(request: NextRequest, { params }: RouteParams) {
+  const access = await authorize(params);
+  if (access instanceof NextResponse) return access;
+  const { session, employee } = access;
+  if (!CAN_ALLOW_PIN_ONLY.has(session.role)) {
+    return NextResponse.json(
+      { error: "Solo un administrador puede permitir marcar solo con PIN" },
+      { status: 403 }
+    );
+  }
+
+  const parsed = pinOnlySchema.safeParse(await request.json().catch(() => null));
+  if (!parsed.success) {
+    return NextResponse.json({ error: "Datos inválidos" }, { status: 400 });
+  }
+  const { pinOnly } = parsed.data;
+  const { count } = await prisma.employeePin.updateMany({
+    where: { employeeId: employee.id },
+    data: { pinOnly },
+  });
+  if (count === 0) {
+    return NextResponse.json({ error: "Primero asigne un PIN" }, { status: 409 });
+  }
+  await createAuditLog({
+    request,
+    session,
+    action: "UPDATE",
+    entity: "EMPLOYEE",
+    entityId: employee.id,
+    companyId: employee.companyId,
+    newValues: { pinOnly },
+  });
+  return NextResponse.json({ pinOnly });
 }
 
 export async function DELETE(request: NextRequest, { params }: RouteParams) {

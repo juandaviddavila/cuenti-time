@@ -31,6 +31,9 @@ export function isDoubtfulDistance(distance: number): boolean {
 /**
  * The PIN never replaces the face: its owner must look like the person in front
  * of the camera, and that person must not be clearly another employee.
+ * An administrator can let an employee the camera never recognizes mark with the
+ * PIN alone (`pinOnly`); the face is still photographed and must not be clearly
+ * another employee.
  */
 export function canPinConfirm(input: {
   ownerId: string;
@@ -39,8 +42,14 @@ export function canPinConfirm(input: {
   nearestDistance: number;
   /** Employee the face alone identifies with certainty, if any. */
   certainEmployeeId: string | null;
+  /** The owner may mark with the PIN alone. */
+  pinOnly?: boolean;
 }): boolean {
-  if (input.ownerDistance === null || !isDoubtfulDistance(input.ownerDistance)) return false;
+  if (input.ownerDistance === null) return false;
+  const notAnotherEmployee =
+    input.certainEmployeeId === null || input.certainEmployeeId === input.ownerId;
+  if (input.pinOnly) return notAnotherEmployee;
+  if (!isDoubtfulDistance(input.ownerDistance)) return false;
   if (input.ownerDistance - input.nearestDistance > PIN_MAX_GAP_TO_NEAREST) return false;
-  return input.certainEmployeeId === null || input.certainEmployeeId === input.ownerId;
+  return notAnotherEmployee;
 }

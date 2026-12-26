@@ -37,7 +37,10 @@ export type PinVerification =
   | { status: "ok"; employee: FaceGalleryRow }
   | { status: "rejected" | "locked"; nearest: FaceGalleryRow | null };
 
-/** Checks the PIN and the face together; neither is enough on its own. */
+/**
+ * Checks the PIN and the face together; neither is enough on its own, except for
+ * an employee allowed to mark with the PIN alone (`EmployeePin.pinOnly`).
+ */
 export async function verifyEmployeePin(input: {
   companyId: bigint;
   /** Account that sends the attempt, usually the shared tablet. */
@@ -51,7 +54,7 @@ export async function verifyEmployeePin(input: {
     resolveCompanyThreshold(companyId),
     prisma.employeePin.findUnique({
       where: { companyId_pinHash: { companyId, pinHash: hashEmployeePin(companyId, input.pin) } },
-      select: { employeeId: true },
+      select: { employeeId: true, pinOnly: true },
     }),
   ]);
   const [best, second] = nearest;
@@ -87,6 +90,7 @@ export async function verifyEmployeePin(input: {
       ownerDistance: owner.distance,
       nearestDistance: best.distance,
       certainEmployeeId: certain ? best.employeeId : null,
+      pinOnly: record.pinOnly,
     })
   ) {
     return reject();

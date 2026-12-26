@@ -42,7 +42,7 @@ interface EmployeeRow {
   id: string; companyId: string; branchId: string; branchName: string;
   fullName: string; documentType: DocumentType; documentNumber: string;
   positionId?: string; positionName?: string; email?: string; phone?: string; photo?: string;
-  status: Status; faceRegistered: boolean; faceRegisteredAt?: string; hasPin?: boolean;
+  status: Status; faceRegistered: boolean; faceRegisteredAt?: string; hasPin?: boolean; pinOnly?: boolean;
   hireDate?: string; internalCode?: string; createdAt: string; updatedAt: string;
 }
 interface Props {
@@ -559,9 +559,10 @@ export function EmployeesClient({ companyId, userRole, employees: initialEmploye
 
       <EmployeePinDialog
         employee={pinEmployee}
+        canAllowPinOnly={userRole === "SAAS_SUPER_ADMIN" || userRole === "COMPANY_ADMIN"}
         onClose={() => setPinEmployee(null)}
-        onChange={(employeeId, hasPin) =>
-          setEmployees((prev) => prev.map((e) => (e.id === employeeId ? { ...e, hasPin } : e)))
+        onChange={(employeeId, state) =>
+          setEmployees((prev) => prev.map((e) => (e.id === employeeId ? { ...e, ...state } : e)))
         }
       />
 
