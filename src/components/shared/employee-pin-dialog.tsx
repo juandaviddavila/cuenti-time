@@ -81,7 +81,9 @@ export function EmployeePinDialog({ employee, canAllowPinOnly, onClose, onChange
         setError(data.error ?? "No se pudo guardar el PIN");
         return;
       }
-      onChange(employeeId, method === "PUT" ? { hasPin: true } : { hasPin: false, pinOnly: false });
+      const keepsPinOnly = method === "PUT" && canAllowPinOnly && pinOnly;
+      if (!keepsPinOnly) setPinOnly(false);
+      onChange(employeeId, { hasPin: method === "PUT", pinOnly: keepsPinOnly });
       if (method === "PUT") {
         setAssigned(data.pin ?? null);
       } else {

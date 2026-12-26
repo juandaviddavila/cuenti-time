@@ -226,7 +226,7 @@ carga en background.
   responder si el PIN existe. Gemelos que comparten el PIN solo se detectan revisando la foto
   ("Con PIN" en `/attendance`).
 - **Solo con PIN** (`EmployeePin.pinOnly`, SQL `prisma/patches/004-pin-only.sql`): un `COMPANY_ADMIN` o
-  `SAAS_SUPER_ADMIN` (no `FACE_REGISTRAR`) lo activa en el diálogo del PIN (`PATCH /api/employees/[id]/pin`)
+  `SAAS_SUPER_ADMIN` (no `FACE_REGISTRAR`; si este cambia el PIN, el permiso se apaga) lo activa, con rostro registrado, en el diálogo del PIN (`PATCH /api/employees/[id]/pin`)
   para quien la cámara no reconoce. Ese empleado marca con su PIN aunque la distancia supere 0.70; igual se
   exige un rostro en cámara (queda la foto) y se rechaza si el rostro es con certeza otro empleado. Si la
   empresa tiene alguien así, `/api/face/search` ofrece el PIN en cualquier `no_match` (sin decir a quién).

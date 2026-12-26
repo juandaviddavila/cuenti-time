@@ -76,7 +76,9 @@ export async function PUT(request: NextRequest, { params }: RouteParams) {
       await prisma.employeePin.upsert({
         where: { employeeId: employee.id },
         create: { companyId: employee.companyId, employeeId: employee.id, pinHash },
-        update: { pinHash },
+        // Whoever learns a new PIN must not inherit marking with the PIN alone
+        // unless an administrator set it.
+        update: CAN_ALLOW_PIN_ONLY.has(session.role) ? { pinHash } : { pinHash, pinOnly: false },
       });
     } catch (error) {
       if (!isDuplicate(error)) throw error;
@@ -118,6 +120,10 @@ export async function PATCH(request: NextRequest, { params }: RouteParams) {
     return NextResponse.json({ error: "Datos inválidos" }, { status: 400 });
   }
   const { pinOnly } = parsed.data;
+  // The PIN alone still needs a registered face to compare with the camera.
+  if (pinOnly && (await prisma.faceTemplate.count({ where: { employeeId: employee.id } })) === 0) {
+    return NextResponse.json({ error: "Primero registre su rostro" }, { status: 409 });
+  }
   const { count } = await prisma.employeePin.updateMany({
     where: { employeeId: employee.id },
     data: { pinOnly },
