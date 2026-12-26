@@ -51,10 +51,18 @@ export async function GET(request: NextRequest) {
       AND (e."faceEmbedding" IS NOT NULL OR e."photo" IS NOT NULL)
   `;
 
-  const faceMatchThreshold = await resolveCompanyThreshold(companyId);
+  const [faceMatchThreshold, pins] = await Promise.all([
+    resolveCompanyThreshold(companyId),
+    // Best effort: marking by face must work even if the PIN table is missing.
+    companyId
+      ? prisma.employeePin.count({ where: { companyId, employee: { status: "ACTIVE" } } }).catch(() => 0)
+      : 0,
+  ]);
 
   return NextResponse.json({
     faceMatchThreshold,
+    /** The marking screens show the PIN button only when somebody has one. */
+    pinEnabled: pins > 0,
     data: employees.map((e) => ({
       employeeId: e.employeeId,
       fullName: e.fullName,

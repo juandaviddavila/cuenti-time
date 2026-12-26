@@ -375,6 +375,8 @@ model AttendancePinEvidence {
   attendanceId BigInt           @unique
   photo        String           @db.Text
   distance     Float
+  /// Answer of whoever reviewed the photo; null while nobody has.
+  samePerson   Boolean?
   createdAt    DateTime         @default(now())
   attendance   AttendanceRecord @relation(fields: [attendanceId], references: [id], onDelete: Cascade)
 }

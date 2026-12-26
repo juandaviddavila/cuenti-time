@@ -96,6 +96,8 @@ interface Props {
   weeklyData: WeeklyData[];
   recentAttendance: RecentAttendance[];
   dailyQuickReport: DailyQuickReport;
+  /** PIN marks whose face does not look like the employee, still unreviewed. */
+  pendingPinReviews: number;
   userRole: string;
   /** Zona de referencia para la fecha del encabezado. */
   timeZone: string;
@@ -204,6 +206,7 @@ export function DashboardClient({
   weeklyData,
   recentAttendance,
   dailyQuickReport,
+  pendingPinReviews,
   userRole,
   timeZone,
 }: Props) {
@@ -239,6 +242,24 @@ export function DashboardClient({
           })}
         </p>
       </div>
+
+      {pendingPinReviews > 0 && (
+        <Link
+          href="/attendance"
+          className="flex items-center gap-3 rounded-lg border border-red-300 bg-red-500/5 p-4 text-sm hover:bg-red-500/10"
+        >
+          <AlertTriangle className="h-5 w-5 shrink-0 text-red-600" />
+          <span className="flex-1">
+            <strong>
+              {pendingPinReviews === 1
+                ? "1 marca con PIN por revisar"
+                : `${pendingPinReviews} marcas con PIN por revisar`}
+            </strong>
+            : el rostro no se parece al registrado.
+          </span>
+          <ArrowRight className="h-4 w-4 shrink-0" />
+        </Link>
+      )}
 
       <Card className="border-none bg-gradient-to-r from-blue-600 to-purple-600 text-white">
         <CardContent className="py-5 px-6">

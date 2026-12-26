@@ -133,6 +133,7 @@ function KioskScreen({ companyId }: { companyId?: string }) {
   const thresholdRef = useRef(DEFAULT_FACE_MATCH_THRESHOLD);
   const phaseRef = useRef<KioskPhase>("loading_models");
   const pinFallback = usePinFallback();
+  const [pinEnabled, setPinEnabled] = useState(false);
   const { openRef: pinOpenRef, padIdRef, noteDoubt, reset: resetPin } = pinFallback;
 
   const [branches, setBranches]         = useState<BranchOption[]>([]);
@@ -170,7 +171,8 @@ function KioskScreen({ companyId }: { companyId?: string }) {
     if (!branchId) return;
     fetch(`/api/face/descriptors${companyId ? `?companyId=${companyId}` : ""}`)
       .then(r => r.json())
-      .then(async (d: { data?: RegisteredEmp[]; faceMatchThreshold?: number }) => {
+      .then(async (d: { data?: RegisteredEmp[]; faceMatchThreshold?: number; pinEnabled?: boolean }) => {
+        setPinEnabled(d.pinEnabled === true);
         if (typeof d.faceMatchThreshold === "number") {
           setFaceMatchThreshold(d.faceMatchThreshold);
         }
@@ -574,7 +576,7 @@ function KioskScreen({ companyId }: { companyId?: string }) {
 
             {/* Bottom info */}
             {branchId && (
-              <div className="absolute bottom-0 left-0 right-0 p-5 bg-gradient-to-t from-slate-950/90 to-transparent">
+              <div className={cn("absolute bottom-0 left-0 right-0 p-5 bg-gradient-to-t from-slate-950/90 to-transparent", pinEnabled && "pb-28")}>
                 <div className="max-w-sm mx-auto text-center">
                   {statusMsg && (
                     <p className="text-white text-sm font-medium mb-2">{statusMsg}</p>
@@ -590,12 +592,14 @@ function KioskScreen({ companyId }: { companyId?: string }) {
         )}
 
         {/* ── PIN ───────────────────────────────────────────────────────── */}
-        {phase === "idle" && pinFallback.offered && !pinFallback.open && (
+        {phase === "idle" && branchId && (pinEnabled || pinFallback.offered) && !pinFallback.open && (
           <div className="fixed inset-x-0 bottom-6 z-20 flex flex-col items-center gap-2 px-4 text-center">
-            <p className="rounded-full bg-slate-950/80 px-4 py-1 text-sm text-white">No estoy seguro de quién es. Siga mirando o use su PIN.</p>
+            {pinFallback.offered && (
+              <p className="rounded-full bg-slate-950/80 px-4 py-1 text-sm text-white">No estoy seguro de quién es. Siga mirando o use su PIN.</p>
+            )}
             <Button size="lg" onClick={pinFallback.openPad}>
               <KeyRound className="w-4 h-4 mr-2" />
-              Marcar con PIN
+              Ingresar con PIN
             </Button>
           </div>
         )}

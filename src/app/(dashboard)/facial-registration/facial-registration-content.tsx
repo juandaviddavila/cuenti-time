@@ -145,6 +145,7 @@ function FacialRegistrationContent({ companyId }: { companyId?: string }) {
   const phaseRef = useRef<Phase>("loading_models");
   const lastPresenceRef = useRef<FacePresence | null>(null);
   const pinFallback = usePinFallback();
+  const [pinEnabled, setPinEnabled] = useState(false);
   const { openRef: pinOpenRef, padIdRef, noteDoubt, reset: resetPin } = pinFallback;
 
   const [employee, setEmployee]       = useState<EmployeeMini | null>(null);
@@ -180,7 +181,8 @@ function FacialRegistrationContent({ companyId }: { companyId?: string }) {
       setAutomaticMode(true);
       fetch(`/api/face/descriptors${companyId ? `?companyId=${companyId}` : ""}`)
         .then(r => r.json())
-        .then(async (d: { data?: RegisteredFace[]; faceMatchThreshold?: number }) => {
+        .then(async (d: { data?: RegisteredFace[]; faceMatchThreshold?: number; pinEnabled?: boolean }) => {
+          setPinEnabled(d.pinEnabled === true);
           setScanMessage("Preparando rostros registrados...");
           if (typeof d.faceMatchThreshold === "number") {
             faceMatchThresholdRef.current = d.faceMatchThreshold;
@@ -878,12 +880,14 @@ function FacialRegistrationContent({ companyId }: { companyId?: string }) {
       </div>
 
       {phase === "idle" && pinFallback.open && <PinPad onSubmit={submitPin} onCancel={resetPin} />}
-      {phase === "idle" && pinFallback.offered && !pinFallback.open && (
+      {phase === "idle" && (pinEnabled || pinFallback.offered) && !pinFallback.open && (
         <div className="max-w-md mx-auto space-y-2 text-center">
-          <p className="text-sm text-muted-foreground">No estoy seguro de quién es. Siga mirando a la cámara o use su PIN.</p>
+          {pinFallback.offered && (
+            <p className="text-sm text-muted-foreground">No estoy seguro de quién es. Siga mirando a la cámara o use su PIN.</p>
+          )}
           <Button size="lg" onClick={pinFallback.openPad}>
             <KeyRound className="w-4 h-4 mr-2" />
-            Marcar con PIN
+            Ingresar con PIN
           </Button>
         </div>
       )}

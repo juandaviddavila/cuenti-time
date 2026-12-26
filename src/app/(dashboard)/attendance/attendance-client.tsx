@@ -15,6 +15,7 @@ import { PageHeader } from "@/components/shared/page-header";
 import { StatusBadge } from "@/components/shared/status-badge";
 import { CountMarkConfirmation } from "@/components/shared/count-mark-confirmation";
 import { PinEvidenceBadge } from "@/components/shared/pin-evidence-badge";
+import { PinReviewPanel, type PinReviewRow } from "./pin-review-panel";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
@@ -79,7 +80,8 @@ interface AttendanceRow {
   countsTowardHours: boolean;
   confidenceScore?: number;
   isManual: boolean;
-  confirmedWithPin: boolean;
+  /** Present when the mark was made with a PIN. */
+  pin?: { similar: boolean; samePerson: boolean | null };
   notes?: string;
 }
 
@@ -93,6 +95,9 @@ interface AttendanceStats {
 interface Props {
   records: AttendanceRow[];
   stats: AttendanceStats;
+  /** PIN marks whose face does not look like the employee, still unreviewed. */
+  pinReviews: PinReviewRow[];
+  pinReviewTotal: number;
   userRole: UserRole;
 }
 
@@ -108,7 +113,10 @@ const VALIDATION_LABELS: Record<ValidationResult, { label: string; color: string
   MULTIPLE_FACES: { label: "Múltiples rostros", color: "bg-orange-500/10 text-orange-600 border-orange-200" },
 };
 
-export function AttendanceClient({ records: initialRecords, stats, userRole }: Props) {
+export function AttendanceClient({
+  records: initialRecords, stats, pinReviews: initialPinReviews, pinReviewTotal, userRole,
+}: Props) {
+  const [pinReviews, setPinReviews] = useState(initialPinReviews);
   const [records, setRecords] = useState(initialRecords);
   const [search, setSearch] = useState("");
   const [typeFilter, setTypeFilter] = useState<"all" | AttendanceType>("all");
@@ -141,6 +149,13 @@ export function AttendanceClient({ records: initialRecords, stats, userRole }: P
 
   const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
   const paginated = filtered.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
+
+  function handlePinReviewed(attendanceId: string, samePerson: boolean) {
+    setPinReviews((prev) => prev.filter((r) => r.id !== attendanceId));
+    setRecords((prev) =>
+      prev.map((r) => (r.id === attendanceId && r.pin ? { ...r, pin: { ...r.pin, samePerson } } : r))
+    );
+  }
 
   function handleFilterChange() {
     setPage(1);
@@ -229,6 +244,7 @@ export function AttendanceClient({ records: initialRecords, stats, userRole }: P
         throw new Error(e.error ?? "No se pudo anular");
       }
       setRecords((prev) => prev.filter((r) => r.id !== deleteTarget.id));
+      setPinReviews((prev) => prev.filter((r) => r.id !== deleteTarget.id));
       toast.success("Marca anulada");
       setDeleteTarget(null);
     } catch (err) {
@@ -265,6 +281,12 @@ export function AttendanceClient({ records: initialRecords, stats, userRole }: P
       <PageHeader
         title="Historial de Asistencia"
         description="Últimas 50 marcaciones registradas"
+      />
+
+      <PinReviewPanel
+        rows={pinReviews}
+        total={pinReviewTotal - (initialPinReviews.length - pinReviews.length)}
+        onReviewed={handlePinReviewed}
       />
 
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
@@ -418,8 +440,8 @@ export function AttendanceClient({ records: initialRecords, stats, userRole }: P
                     )}
                   </TableCell>
                   <TableCell>
-                    {r.confirmedWithPin && canManage && (
-                      <PinEvidenceBadge attendanceId={r.id} employeeName={r.employeeName} employeePhoto={r.employeePhoto} />
+                    {r.pin && canManage && (
+                      <PinEvidenceBadge attendanceId={r.id} employeeName={r.employeeName} employeePhoto={r.employeePhoto} {...r.pin} onReviewed={handlePinReviewed} />
                     )}
                     {r.isManual && (
                       <Badge
@@ -478,8 +500,8 @@ export function AttendanceClient({ records: initialRecords, stats, userRole }: P
                           </Badge>
                         );
                       })()}
-                      {r.confirmedWithPin && canManage && (
-                        <PinEvidenceBadge attendanceId={r.id} employeeName={r.employeeName} employeePhoto={r.employeePhoto} />
+                      {r.pin && canManage && (
+                        <PinEvidenceBadge attendanceId={r.id} employeeName={r.employeeName} employeePhoto={r.employeePhoto} {...r.pin} onReviewed={handlePinReviewed} />
                       )}
                       {r.isManual && (
                         <Badge

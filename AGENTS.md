@@ -230,6 +230,11 @@ carga en background.
   para quien la cámara no reconoce. Ese empleado marca con su PIN aunque la distancia supere 0.70; igual se
   exige un rostro en cámara (queda la foto) y se rechaza si el rostro es con certeza otro empleado. Si la
   empresa tiene alguien así, `/api/face/search` ofrece el PIN en cualquier `no_match` (sin decir a quién).
+- **Botón y revisión del PIN** (SQL `prisma/patches/005-pin-review.sql`): "Ingresar con PIN" está siempre visible en
+  kiosco y registro si la empresa tiene algún PIN (`pinEnabled` en `/api/face/descriptors`). La comparación del rostro
+  se hace al marcar y queda en `AttendancePinEvidence.distance` (no hay cola). Si es ≥ 0.70 y nadie la revisó
+  (`samePerson` null), se avisa en `/dashboard` y `/attendance` (`src/lib/pin-review.ts`); se responde con
+  `PATCH /api/attendance/[id]/pin-evidence`. La respuesta no anula ni cambia la marca.
 - Loop de cámara: `startFacePresenceLoop` (rAF + candado). No `setInterval` async.
 - Kiosco/registro **no** re-embeben fotos al abrir; solo usan `faceEmbedding` ya guardados.
 - **Escala de distancias:** coseno, no euclidiana. Los umbrales de la etapa face-api

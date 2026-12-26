@@ -1,6 +1,7 @@
 import { redirect } from "next/navigation";
 import { prisma } from "@/lib/prisma";
 import { ACTIVE_MARKS } from "@/lib/attendance/mark-queries";
+import { canReviewPinMarks, pendingPinReviewWhere } from "@/lib/pin-review";
 import { openEntry } from "@/lib/attendance/pairing";
 import { getServerSession, getCompanyFilter } from "@/lib/server-auth";
 import { getPostLoginPath } from "@/lib/post-login-path";
@@ -67,6 +68,7 @@ export default async function DashboardPage() {
     checkOutsToday,
     facialAlerts,
     recentAttendance,
+    pendingPinReviews,
   ] = await Promise.all([
     session.role === "SAAS_SUPER_ADMIN"
       ? prisma.company.count({ where: { status: "ACTIVE" } })
@@ -107,6 +109,9 @@ export default async function DashboardPage() {
         branch: { select: { timezone: true } },
       },
     }),
+    canReviewPinMarks(session.role)
+      ? prisma.attendanceRecord.count({ where: pendingPinReviewWhere(companyFilter) })
+      : 0,
   ]);
 
   // ── Weekly data — one query with N parallel count calls (still parallel) ──
@@ -238,6 +243,7 @@ export default async function DashboardPage() {
         confidenceScore: r.confidenceScore,
       })))}
       dailyQuickReport={dailyQuickReport}
+      pendingPinReviews={pendingPinReviews}
       userRole={session.role}
       timeZone={timeZone}
     />

@@ -6,6 +6,8 @@ import { resolveTimeZone, todayDateKey, zonedDateRange } from "@/lib/timezone";
 import { recordedAtByBranch } from "@/lib/branch-day-filter";
 import { serializeRecords } from "@/lib/bigint";
 import { ACTIVE_MARKS } from "@/lib/attendance/mark-queries";
+import { isDoubtfulDistance } from "@/lib/pin-rules";
+import { canReviewPinMarks, pendingPinReviewWhere } from "@/lib/pin-review";
 import { isComputableMark } from "@/lib/attendance/pairing";
 
 export default async function AttendancePage() {
@@ -24,7 +26,10 @@ export default async function AttendancePage() {
     return zonedDateRange(day, day, zone);
   });
 
-  const [records, checkInsToday, checkOutsToday, successToday, facialFails] =
+  const canReview = canReviewPinMarks(session.role);
+  const pendingReview = pendingPinReviewWhere(companyFilter);
+
+  const [records, checkInsToday, checkOutsToday, successToday, facialFails, pinReviews, pinReviewTotal] =
     await Promise.all([
       prisma.attendanceRecord.findMany({
         take: 50,
@@ -33,7 +38,7 @@ export default async function AttendancePage() {
         include: {
           employee: { select: { fullName: true, photo: true, position: { select: { name: true } } } },
           branch: { select: { name: true, timezone: true } },
-          pinEvidence: { select: { id: true } },
+          pinEvidence: { select: { distance: true, samePerson: true } },
         },
       }),
       prisma.attendanceRecord.count({
@@ -71,6 +76,20 @@ export default async function AttendancePage() {
           OR: todayRecords,
         },
       }),
+      canReview
+        ? prisma.attendanceRecord.findMany({
+            take: 50,
+            where: pendingReview,
+            orderBy: { recordedAt: "desc" },
+            select: {
+              id: true,
+              recordedAt: true,
+              employee: { select: { fullName: true, photo: true } },
+              branch: { select: { name: true, timezone: true } },
+            },
+          })
+        : [],
+      canReview ? prisma.attendanceRecord.count({ where: pendingReview }) : 0,
     ]);
 
   const totalToday = checkInsToday + checkOutsToday;
@@ -93,9 +112,23 @@ export default async function AttendancePage() {
         countsTowardHours: isComputableMark(r),
         confidenceScore: r.confidenceScore ?? undefined,
         isManual: r.isManual,
-        confirmedWithPin: r.pinEvidence !== null,
+        pin: r.pinEvidence
+          ? {
+              similar: isDoubtfulDistance(r.pinEvidence.distance),
+              samePerson: r.pinEvidence.samePerson,
+            }
+          : undefined,
         notes: r.notes ?? undefined,
       })))}
+      pinReviews={serializeRecords(pinReviews.map((r) => ({
+        id: r.id,
+        employeeName: r.employee.fullName,
+        employeePhoto: r.employee.photo ?? undefined,
+        branchName: r.branch.name,
+        recordedAt: r.recordedAt.toISOString(),
+        timeZone: resolveTimeZone(r.branch.timezone),
+      })))}
+      pinReviewTotal={pinReviewTotal}
       stats={{
         checkInsToday,
         checkOutsToday,
